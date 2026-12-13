@@ -1,4 +1,4 @@
-# Publish only the two stereo algorithms and their supporting artifacts.
+# Keep local imagery and experiment outputs outside the source tree.
 /*
 !/.gitignore
 !/.gitattributes
@@ -8,6 +8,7 @@
 !/references.bib
 !/src/
 !/tests/
+!/tools/
 !/docs/
 !/results/
 !/uav_stereo_incremental_visual_graph_global_registration.py
@@ -23,3 +24,4 @@
 **/.ruff_cache/
 **/.DS_Store
 **/Thumbs.db
+**/*.html

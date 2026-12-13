@@ -11,9 +11,11 @@ requires-python = ">=3.10"
 dependencies = ["numpy>=1.24", "scipy>=1.10", "opencv-python>=4.8", "pandas>=2.0", "tqdm>=4.65"]
 
 [project.optional-dependencies]
+seams = ["PyMaxflow>=1.3"]
 test = ["pytest>=7"]
 
 [project.scripts]
+uav-quality = "stereo_uav.quality.cli:main"
 uav-visual-graph = "stereo_uav.visual_graph.cli:main"
 uav-stereo-backbone = "stereo_uav.backbone.cli:main"
 

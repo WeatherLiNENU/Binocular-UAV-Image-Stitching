@@ -2,9 +2,26 @@
 
 Image stitching for large-scale synchronized binocular UAV image collections.
 
-This repository provides two visual-only registration and mosaicking algorithms.
+For high-overlap, single-camera nadir photos, the [relief pipeline and Xinping
+experiment](docs/relief.md) use multi-view bundle adjustment, a relative height
+field, and two graph-cut scales. The output is a visual mosaic without a map CRS.
 
-Read the [algorithm definitions and comparison](docs/algorithms.md) for the exact
+```sh
+python -m pip install -e ".[seams]"
+python -m stereo_uav.relief --input data/flight --output outputs/relief_run
+```
+
+The [quality pipeline](docs/quality.md) supports single-camera and synchronized stereo
+sequences. It fits a centered projective model and a smooth residual displacement
+field. The two original stereo methods remain available for comparison.
+
+```sh
+python -m stereo_uav.quality --input data/flight --output outputs/flight
+python -m stereo_uav.quality --left data/left --right data/right --output outputs/stereo
+python -m stereo_uav.quality.replay results/visual_graph/data
+```
+
+Read the [original algorithm definitions and comparison](docs/algorithms.md) for the exact
 objectives, propagation rules, assumptions, and limitations. The first stage is
 called `affine` in legacy outputs, but both implementations use a four-parameter
 similarity model in that stage.
@@ -104,8 +121,7 @@ against the visual-graph method. See [validation evidence](docs/validation.md).
 - [`references.bib`](references.bib): verified BibTeX metadata for the principal references.
 - [`results`](results): reviewed experiment artifacts for these two algorithms.
 
-The original root script names remain as compatibility entry points. The repository
-contains only these two stereo methods and their supporting artifacts. See the
+The original root script names remain as compatibility entry points. See the
 [layout and migration guide](docs/repository_layout.md) for configuration and result paths.
 
 ## Validation
