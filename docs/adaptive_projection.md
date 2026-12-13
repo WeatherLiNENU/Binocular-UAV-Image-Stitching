@@ -2,7 +2,7 @@
 
 新平这 70 张照片上，农田和长楼需要分别处理。农田里，一小块坡面往往比平滑地形更贴近实际起伏。长楼屋檐附近，同一片邻域可能同时包含屋顶、立面和地面。即便多次拟合得到的平面很接近，三种表面也不一定能用这个平面解释。
 
-[打开新旧成图对照](../outputs/adaptive_checked/viewer/index.html)，先看“长楼下段窗框”，再看“下端新接缝”，打开红线检查换图位置。[原图裁剪](../outputs/adaptive_checked/windows.png)左边是原地形版，右边是实验版。[完整图](../outputs/adaptive_checked/mosaic/mosaic.png)和[逐项统计](../outputs/adaptive_checked/mosaic/comparison.json)保存在新目录。原版和实验版均为 12,190 × 15,100，覆盖掩膜逐像素相同，共 155,800,431 个像素，未发现封闭空洞。
+[长楼下段窗框对照](../results/xinping/windows.png)左边为平滑地形，右边为自适应地形。[红线](../results/xinping/edges.png)标出换图位置。[逐项统计](../results/xinping/adaptive.json)显示，原版和实验版均为 12,190 × 15,100，覆盖掩膜逐像素相同，共 155,800,431 个像素，未发现封闭空洞。
 
 ## 画布上如何选择投影
 
@@ -46,13 +46,13 @@ $$
 
 公共限制包括 $r<0.065$、满秩、中心预测杠杆值小于 0.28、最大样本杠杆值小于 0.85、坡度模小于 0.22、正深度及射线交点条件。局部中心高度与平滑地形相差须小于 0.018。邻域内超过 72% 的扫描格须同时满足相关分数大于 0.10、高度与地形相差小于 0.024。阈值按新平的相对尺度选取。
 
-网格间距约为 $0.012L$ 输出像素。通过检查的中心以有限范围高斯核投票，支持稀疏处逐渐回到平滑地形。对相邻格的高度修正再限制变化幅度，避免突然拉伸。[权重图](../outputs/adaptive_checked/mosaic/weight.png)中白色表示局部修正权重大，黑色表示沿用地形或没有覆盖。权重没有经过概率校准。按有效的 5 像素选图网格统计，16.79% 权重至少为 0.5，7.46% 介于 0 和 0.5 之间，75.75% 为零。
+网格间距约为 $0.012L$ 输出像素。通过检查的中心以有限范围高斯核投票，支持稀疏处逐渐回到平滑地形。对相邻格的高度修正再限制变化幅度，避免突然拉伸。[权重图](../results/xinping/weight.png)中白色表示局部修正权重大，黑色表示沿用地形或没有覆盖。权重没有经过概率校准。按有效的 5 像素选图网格统计，16.79% 权重至少为 0.5，7.46% 介于 0 和 0.5 之间，75.75% 为零。
 
 ### 高差大的建筑如何处理
 
 [mosaic.py](../src/stereo_uav/relief/mosaic.py) 沿用原有狭长高处检测。在地形上估计同一屋顶中心通过不同相机形成的落点，给落点与主视角相距小于 $0.04$ 长边单位的视角额外偏好。主视角无法覆盖整栋楼时，邻近视角更有机会接替。相机编号、建筑位置和人工检查框都不参与规则。
 
-长楼中段继续使用第 12 张照片。下段沿屋顶检查线原来从第 12 张换到第 10 张，现在换到第 11 张。原接缝横穿的窗框恢复连贯。[新接缝](../outputs/adaptive_checked/edges.png)移到了更靠下的屋面和窗户之间，仍有透视变化和局部折角，楼底轮廓相对道路的位置也变了。长楼上端仍有换图痕迹。当前方法没有为屋顶和立面分别建模，也没有实现逐像素遮挡判定。
+长楼中段继续使用第 12 张照片。下段沿屋顶检查线原来从第 12 张换到第 10 张，现在换到第 11 张。原接缝横穿的窗框恢复连贯。[新接缝](../results/xinping/edges.png)移到了更靠下的屋面和窗户之间，仍有透视变化和局部折角，楼底轮廓相对道路的位置也变了。长楼上端仍有换图痕迹。当前方法没有为屋顶和立面分别建模，也没有实现逐像素遮挡判定。
 
 ## 留出验证
 
@@ -85,20 +85,19 @@ $$
 
 ## 用已有缓存复跑
 
-在仓库根目录用 PowerShell 执行。原地形版目录需保留三份求解缓存、原片路径和原版 mosaic。重新选缝和成图本次耗时 58.50 秒，不含前期求解、对照统计和浏览页生成。省略 --adaptive 仍走原流程。
+在仓库根目录用 PowerShell 执行。原地形版目录需保留三份求解缓存、原片路径和原版 mosaic。重新选缝和成图本次耗时 58.50 秒，不含前期求解、对照统计。省略 --adaptive 仍走原流程。
 
 ~~~powershell
-$py = 'D:\Anaconda\envs\eloftr_demo\python.exe'
+$py = 'python'
 $env:PYTHONPATH = 'src'
 $env:OPENBLAS_NUM_THREADS = '1'
 $env:MKL_NUM_THREADS = '1'
-$run = 'outputs/deliver/xinping_relief'
-$new = 'outputs/adaptive_' + (Get-Date -Format 'yyyyMMdd_HHmmss')
+$run = 'outputs/terrain'
+$new = 'outputs/adaptive'
 & $py -m stereo_uav.relief.mosaic $run "$new/mosaic" --adaptive consistent
 & $py -m stereo_uav.relief.audit $run "$new/mosaic" --regions docs/xinping_regions.json
 & $py tools/check_projection.py $run "$new/mosaic" --regions docs/xinping_regions.json
-& $py tools/relief_viewer.py $new $run --terrain --views docs/xinping_adaptive_views.json
 & $py -m pytest -q
 ~~~
 
-换航次请省略新平特有的 --regions 和 --views。对照脚本会复算四种表面，核对成图所用表面，并要求两版画布原点、尺寸和网格间距相同。
+换航次请省略新平特有的 --regions。对照脚本会复算四种表面，核对成图所用表面，并要求两版画布原点、尺寸和网格间距相同。

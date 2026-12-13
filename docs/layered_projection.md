@@ -1,12 +1,10 @@
 # 新平长楼的多深度局部投影实验
 
-[打开交互对照](../outputs/layered_xinping/viewer/index.html)。左侧是[上一版自适应地形](adaptive_projection.md)，右侧是本次实验。先点“上端窗框”和“下端立面”，再切到“长楼全貌”并打开“显示投影改动”。青色表示所选原片的采样位置移动了 1 到 20 像素之间，橙色表示至少 20 像素。红线表示照片之间的接缝。
+[上端窗框](../results/xinping/upper.png)和[下端立面](../results/xinping/lower_edges.png)左侧是[自适应地形](adaptive_projection.md)，右侧是多深度局部投影。红线表示照片之间的接缝。在[整栋楼的对照图](../results/xinping/whole.png)中，青色表示所选原片的采样位置移动了至少 1 像素、不到 20 像素，橙色表示至少 20 像素。
 
 新版本把上端窗框的断口接起来了，下端几扇窗的排列也更连贯。代价是上端横向白色屋脊略有弯曲，下端屋面和墙角仍能看出透视变化。旁边两栋教学楼没有采用这次的局部形变。当前保留两版供比较，原流程不变。
 
-- [上端放大图](../outputs/layered_xinping/upper.png)和[下端接缝](../outputs/layered_xinping/lower_edges.png)
-- [投影改动范围](../outputs/layered_xinping/whole.png)和[完整 PNG](../outputs/layered_xinping/mosaic/mosaic.png)
-- [候选模型与决策](../outputs/layered_xinping/mosaic/render.json)和[检查结果](../outputs/layered_xinping/comparison.json)
+[候选模型与决策](../results/xinping/decisions.json) · [检查结果](../results/xinping/layered.json)
 
 ## 如何决定要不要改变投影
 
@@ -86,19 +84,18 @@ $$
 
 ## 复跑
 
-在项目根目录运行，保留上一版结果、原始求解目录和 70 张原片。本次从上一版结果到重新渲染耗时 87.57 秒，其中准备场景和深度扫描耗时 53.04 秒。计时不含前期求解、统计和生成浏览页。
+在项目根目录运行，保留上一版结果、原始求解目录和 70 张原片。本次从上一版结果到重新渲染耗时 87.57 秒，其中准备场景和深度扫描耗时 53.04 秒。计时不含前期求解和统计。
 
 ~~~powershell
-$py = 'D:\Anaconda\envs\eloftr_demo\python.exe'
+$py = 'python'
 $env:PYTHONPATH = 'src'
 $env:OPENBLAS_NUM_THREADS = '1'
 $env:MKL_NUM_THREADS = '1'
-$prev = 'outputs/adaptive_checked'
-$out = 'outputs/layered_' + (Get-Date -Format 'yyyyMMdd_HHmmss')
+$prev = 'outputs/adaptive'
+$out = 'outputs/layered'
 & $py -m stereo_uav.relief.layered "$prev/mosaic" $out
 & $py -m stereo_uav.relief.layer_check $out --regions docs/xinping_regions.json
-& $py tools/relief_viewer.py $out $prev --terrain --views docs/xinping_layer_views.json
 & $py -m pytest -q
 ~~~
 
-换航次请去掉 --regions 和 --views。区域框仅用于分组统计，取景参数只用于对照页。
+换航次请去掉 --regions。区域框仅用于分组统计。

@@ -1,0 +1,101 @@
+{
+  "width": 12190,
+  "height": 15100,
+  "covered": 155800431,
+  "decisions": [
+    {
+      "pair": [
+        9,
+        11
+      ],
+      "selected": "terrain",
+      "candidates": {
+        "depth": {
+          "min_jacobian": 0.8303635716438293,
+          "max_jacobian": 1.3423411846160889,
+          "sites": 232,
+          "before": 19.319904327392578,
+          "after": 18.834877014160156,
+          "reason": "appearance"
+        },
+        "roof": {
+          "min_jacobian": 0.6811092495918274,
+          "max_jacobian": 1.4818450212478638,
+          "sites": 232,
+          "before": 19.319904327392578,
+          "after": 18.62230682373047,
+          "reason": "appearance"
+        }
+      }
+    },
+    {
+      "pair": [
+        10,
+        11
+      ],
+      "selected": "depth",
+      "candidates": {
+        "depth": {
+          "min_jacobian": 0.6720808744430542,
+          "max_jacobian": 1.3919633626937866,
+          "sites": 183,
+          "before": 24.067890167236328,
+          "after": 13.87067985534668,
+          "reason": "accepted",
+          "cost": 0.7750030380505344
+        },
+        "roof": {
+          "min_jacobian": 0.8041353225708008,
+          "max_jacobian": 1.2601803541183472,
+          "sites": 183,
+          "before": 24.067890167236328,
+          "after": 18.459449768066406,
+          "reason": "accepted",
+          "cost": 0.8826015813001382
+        }
+      }
+    },
+    {
+      "pair": [
+        10,
+        12
+      ],
+      "selected": "terrain",
+      "candidates": {
+        "depth": {
+          "reason": "bounds"
+        },
+        "roof": {
+          "reason": "bounds"
+        }
+      }
+    },
+    {
+      "pair": [
+        11,
+        12
+      ],
+      "selected": "depth",
+      "candidates": {
+        "depth": {
+          "min_jacobian": 0.8616095185279846,
+          "max_jacobian": 1.5818769931793213,
+          "sites": 121,
+          "before": 25.934539794921875,
+          "after": 11.517630577087402,
+          "reason": "accepted",
+          "cost": 0.6734099680957951
+        },
+        "roof": {
+          "min_jacobian": 0.8736424446105957,
+          "max_jacobian": 1.4594826698303223,
+          "sites": 121,
+          "before": 25.934539794921875,
+          "after": 18.909761428833008,
+          "reason": "accepted",
+          "cost": 0.9181752765551702
+        }
+      }
+    }
+  ]
+}

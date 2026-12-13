@@ -1,6 +1,35 @@
-# Algorithm definitions and implementation scope
+# How the mosaic chooses a projection
 
-This document describes the executable implementations in this repository. Both
+For a near-nadir flight, a single surface can describe a field reasonably well. At a roof edge the same horizontal location can contain several visible surfaces. The optional adaptive and layered passes address these cases at different scales.
+
+```mermaid
+flowchart TD
+    A[Multi-view tracks and bundle adjustment] --> B[Smooth terrain]
+    B --> C{Does a supported local plane predict better?}
+    C -->|Yes| D[Blend height corrections]
+    C -->|No| E[Keep terrain height]
+    D --> F[Adaptive mosaic]
+    E --> F
+    F --> G{Do elevated regions have consistent depth?}
+    G -->|No| H[Keep adaptive projection]
+    G -->|Yes| I[Evaluate depth and roof warps]
+    I --> J{Valid warp and lower color error?}
+    J -->|No| H
+    J -->|Yes| K[Rank by color and distortion then recut the seam]
+```
+
+### What counts as evidence?
+
+- **At a terrain node**, [adaptive.py](../src/stereo_uav/relief/adaptive.py) fits a plane to 16 nearby training points. Under `consistent`, each point is left out in turn and predicted in a second view. The median error must stay below 4 source pixels and the mean error capped at 20 pixels must beat terrain by more than 0.2 pixels. Geometry and dense support checks also apply. The correction fades to zero where support runs out. See the [derivation](adaptive_projection.md).
+- **At an elevated seam**, [layers.py](../src/stereo_uav/relief/layers.py) checks for ambiguous peaks and tests depth across views. [layer_warp.py](../src/stereo_uav/relief/layer_warp.py) rejects out-of-bounds samples, folded cells and local area ratios outside [0.48, 1.65]. Surviving candidates must reduce mean clipped color difference in a fixed band by at least 10%. Ranking penalizes distortion. The original mapping remains available throughout. See the [virtual viewpoint geometry](layered_projection.md).
+
+### Why check both geometry and appearance?
+
+A seam can avoid a misaligned window while the source images still disagree on its position. The [Xinping measurements](../results/xinping/layered.json) therefore separate depth predictions in source pixels, correspondence distances on the rendered canvas, and color errors at selected seams. Held-out feature coordinates are excluded from model selection, but dense matching uses pixels from the same flight. These thresholds do not express calibrated probabilities.
+
+## Original stereo algorithms
+
+This section covers the visual graph and similarity backbone only. Both
 methods estimate image-to-mosaic transformations from image correspondences. Neither
 method estimates calibrated 3D camera poses, reconstructs depth, or uses geolocation
 as an observation. A synchronized left/right input layout alone does not imply a

@@ -7,8 +7,8 @@
 在仓库根目录运行。安装过 `.[seams]` 的环境可以跳过安装。输出必须指向一个新目录。
 
 ```powershell
-$py = 'D:\Anaconda\envs\eloftr_demo\python.exe'
-$img = 'D:\DJI_202607311510_023_新平\DJI_202607311510_023_新平'
+$py = 'python'
+$img = 'data/flight'
 & $py -m pip install -e ".[seams]"
 & $py -m stereo_uav.relief --input $img --output outputs/new_flight
 ```
@@ -20,7 +20,7 @@ $img = 'D:\DJI_202607311510_023_新平\DJI_202607311510_023_新平'
 - `bundle.json` 记录每轮求解，`evaluation.json` 记录留出预测，`mosaic/seams.json` 记录选缝色差。原始轨迹、相机、表面、标签和留出预测分别保存在 NPZ 或 NPY 文件里。
 - 单独重选接缝可运行 `python -m stereo_uav.relief.mosaic outputs/new_flight outputs/reblend --strength 2.1`。重新渲染需要保留原始照片的位置和内容。
 
-新平的上一版是 `quality` 的单应矩阵、局部网格和全局选图结果。以下命令复现对照。已有 `outputs/deliver/xinping70` 时，把 `$old` 指向该目录并跳过前两条 Python 命令。两份配置只用于新平的检查框和浏览取景，均不参与求解或成图。
+新平的上一版是 `quality` 的单应矩阵、局部网格和全局选图结果。以下命令复现对照。已有 `outputs/deliver/xinping70` 时，把 `$old` 指向该目录并跳过前两条 Python 命令。区域配置只用于新平的分组检查，不参与求解或成图。
 
 ```powershell
 $old = 'outputs/mesh_reference'
@@ -28,11 +28,8 @@ $new = 'outputs/relief_comparison'
 & $py -m stereo_uav.quality --input $img --output $old --feature-side 2200 --megapixels 60 --seam-pixels 180000
 & $py -m stereo_uav.quality.ownership $old --output "$old/optimized"
 & $py -m stereo_uav.relief --input $img --output $new --reference $old --regions docs/xinping_regions.json
-& $py tools/relief_viewer.py $new $old --views docs/xinping_views.json
 & $py -m pytest -q
 ```
-
-打开 `viewer/index.html` 可同步缩放和拖动两版，点“显示接缝”查看标签交界。浏览器读取同目录的 JPEG 图块，搬移时请保留整个 `viewer` 目录。原尺寸链接指向上一级的 `mosaic` 目录。取景中心由人工近似对应，图像并未互相变形配准。接缝线按标签格绘制，宽度随缩放变化。
 
 ## 三维模型和成图为什么有两组误差
 

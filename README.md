@@ -1,135 +1,68 @@
-# Binocular-UAV-Image-Stitching
+# 无人机影像拼接 · UAV Image Stitching
 
-Image stitching for large-scale synchronized binocular UAV image collections.
+[English](README.en.md) · [快速运行](#快速运行) · [投影原理](docs/algorithms.md) · [新平实验](docs/layered_projection.md) · [双目配准](README.en.md#run-the-visual-graph-algorithm)
 
-For high-overlap, single-camera nadir photos, the [relief pipeline and Xinping
-experiment](docs/relief.md) use multi-view bundle adjustment, a relative height
-field, and two graph-cut scales. The output is a visual mosaic without a map CRS.
+同一栋楼，屋顶已经对齐，窗框为什么还会断开？从不同位置拍摄时，屋顶、墙面和地面的视差各不相同。这个项目用重叠航片估计地形，在接缝附近检验其他投影能否让两张照片对得更准。
+
+![新平航拍实拍对照。左图窗框在屋檐旁错开，右图采用局部深度后窗框接续，横向屋脊略弯。](results/xinping/upper.png)
+
+**新平，70 张单相机航片。** 左图用自适应地形，右图在楼房附近加入多深度局部投影。沿白色横向屋脊向右看，窗框接上了，屋脊也出现了轻微弯曲。[看下端接缝](results/xinping/lower_edges.png) · [看整栋楼的改动范围](results/xinping/whole.png)
+
+## 快速运行
+
+使用 Python 3.10 或更高版本，在仓库根目录安装。请自备照片，每次运行使用新的输出目录。
 
 ```sh
-python -m pip install -e ".[seams]"
-python -m stereo_uav.relief --input data/flight --output outputs/relief_run
+python -m pip install -e ".[seams,test]"
 ```
 
-The [quality pipeline](docs/quality.md) supports single-camera and synchronized stereo
-sequences. It fits a centered projective model and a smooth residual displacement
-field. The two original stereo methods remain available for comparison.
+### 单相机近垂直航拍
+
+把同一相机、同一分辨率、重叠充分的照片放在 `data/flight/`。先生成地形版，再按需依次运行后两步。三版结果可以并排检查。
 
 ```sh
-python -m stereo_uav.quality --input data/flight --output outputs/flight
+python -m stereo_uav.relief --input data/flight --output outputs/terrain
+python -m stereo_uav.relief.mosaic outputs/terrain outputs/adaptive/mosaic --adaptive consistent
+python -m stereo_uav.relief.layered outputs/adaptive/mosaic outputs/layered
+```
+
+每版的 `mosaic/mosaic.png` 是拼接图，`mosaic/mask.png` 标出覆盖范围。请保留原片和前序目录，后续渲染依赖其中的路径和缓存。
+
+### 同步双目或二维拼接
+
+双目照片分别放入 `data/left/` 和 `data/right/`，用相同的数字帧号配对，例如 `000001.png`。按输入类型任选一条。
+
+```sh
 python -m stereo_uav.quality --left data/left --right data/right --output outputs/stereo
-python -m stereo_uav.quality.replay results/visual_graph/data
+python -m stereo_uav.quality --input data/flight --output outputs/mesh
 ```
 
-Read the [original algorithm definitions and comparison](docs/algorithms.md) for the exact
-objectives, propagation rules, assumptions, and limitations. The first stage is
-called `affine` in legacy outputs, but both implementations use a four-parameter
-similarity model in that stage.
+[二维网格流程](docs/quality.md)支持单路和双目输入。原有的[增量视觉图与分块相似变换](docs/algorithms.md)也保留了独立入口。上面的多深度实验使用单相机多视角数据。
 
-## Research basis and citation
+## 程序怎样决定是否换投影
 
-The primary methodological basis of this repository is Wang, Fu, and Xu's
-two-stage global-registration method for large-scale UAV mosaicking. The visual-graph
-implementation retains its similarity-constrained first stage, projective refinement,
-rigid regularizer, translation scaling, and sequential Graph-Cut composition, while
-replacing GPS-neighbor construction with a stereo-aware incremental visual graph.
-The similarity-backbone implementation is a further structural extension that uses
-typed stereo residuals and a persistent two-block optimization window.
+1. **先求地形。** [地形版](docs/relief.md)从多张照片追踪同一特征，联合估计相机和三维点，再扫描相对高度。每个画布位置有一个可回退的高度。
+2. **用邻近点检验局部平面。** [自适应版](docs/adaptive_projection.md)轮流拿掉一个训练点，用其余点拟合平面，再预测拿掉的点在另一张照片上的位置。只有预测比地形更准、附近也有足够支持时，局部平面才会改变采样位置。
+3. **在高处比较多个深度。** [多深度版](docs/layered_projection.md)检查相邻视角能否确认同一高度，再试算局部深度和屋面两种投影。若采样越界、网格翻折、面积变化过大，或原接缝附近的平均色差降幅不足 10%，就放弃该候选。选定新投影后仅在局部重选接缝。
 
-The four-parameter transform used here is a member of the planar similarity group
-`Sim(2)`. Its direct methodological lineage is the constrained global linear model
-used by MegaStitch and then adopted by Wang et al. Chen and Chuang's global similarity
-prior is included as related image-stitching literature, but this repository does not
-implement their mesh-warp objective or their scale/rotation-selection procedure.
+新平实验检查了四对照片。两对采用局部深度，一对改善不足，一对越界。后两对保留自适应地形。[查看逐对决策和拒绝原因](results/xinping/decisions.json)
 
-See [research provenance and references](docs/references.md) for the precise
-implemented-versus-adapted boundary and [references.bib](references.bib) for reusable
-BibTeX entries. 
+## 怎样读实验结果
 
-## Installation
+同一航次预留了 2,933 条轨迹，共做 12,700 次像点预测。表中误差按原图像素计算。
 
-Python 3.10 or newer is required. From the repository root:
+| 表面模型 | 预测误差中位数 | 第 95 百分位 | 超过 20 像素的次数 |
+|---|---:|---:|---:|
+| 平滑地形 | 2.60 | 58.79 | 1,157 |
+| 自适应地形 | 1.55 | 58.72 | 1,096 |
+| 加入多深度预测 | 1.47 | 22.47 | 726 |
 
-```sh
-python -m pip install -e ".[test]"
-```
+**预测误差与成图错位要分开看。** 在实际改变投影的两对照片中，33 对受影响的留出匹配里，21 对改善、12 对恶化，两组的高分位错位都有增加。覆盖掩膜保持一致。阈值在这次航拍上选取，尚未跨航次验证。输出使用相对坐标，没有地理坐标系或米制高程。
 
-Runtime dependencies are NumPy, SciPy, OpenCV, pandas, and tqdm. The OpenCV build
-must expose SIFT and the Graph-Cut seam finder for Graph-Cut rendering. Raw input
-images are not distributed. Put synchronized images in separate left/right folders.
-For both methods, use matching purely numeric stems such as `000001.png` and
-`000002.png`. The visual-graph loader reads the leading integer; the backbone loader
-reads the last numeric group. Filenames with additional camera or timestamp numbers
-can therefore synchronize differently between the two loaders.
+[自适应统计](results/xinping/adaptive.json) · [多深度统计](results/xinping/layered.json) · [评估方法与限制](docs/layered_projection.md) · [历史双目实验](results/visual_graph/implementation_report.md)
 
-## Run the visual-graph algorithm
+## 开发与引用
 
-```sh
-python uav_stereo_incremental_visual_graph_global_registration.py --left data/left --right data/right --output outputs/visual_graph
-```
+运行 `python -m pytest -q` 检查数值计算、配准、投影选择和渲染。原始照片与运行缓存不随仓库分发。
 
-After installation, `uav-visual-graph` provides the same CLI. Use `--self-test` for
-the numerical/topology self-tests. Use `--resume-graph` with the same output and
-unchanged input files to replay a saved final graph; provenance and configuration
-are checked before reuse. A fresh run refuses to overwrite an existing saved graph.
-
-## Run the similarity-backbone algorithm
-
-```sh
-python UAV_Binocular_Camera_block_incremental_rigid_stereo_similarity_backbone_core.py --left data/left --right data/right --output outputs/backbone
-```
-
-After installation, the equivalent command is `uav-stereo-backbone`. Add `--graphcut`
-to enable seam selection; the original ordered-overwrite compositing remains the
-default. The CLI requires an empty output directory. Review block status reports:
-a final image alone is not evidence that every block registered successfully.
-
-## Results
-
-### Visual graph: archived 140-image experiment
-
-The preserved experiment contains 70 stereo pairs, 478 image edges, and one
-connected component. Pooled all-RANSAC-inlier RMSE was **215.149 → 16.828 → 4.522 px**
-for initialization, similarity, and projective registration, respectively. These
-are historical measurements, not a new full-dataset benchmark after refactoring.
-
-![Archived projective mosaic](results/visual_graph/mosaics/global_projective_mosaic_preview.jpg)
-
-[Experiment report](results/visual_graph/implementation_report.md) ·
-[Metrics and transformations](results/visual_graph/data) ·
-[Local visual diagnostics](results/visual_graph/visual_checks)
-
-The image retains visible local seam/brightness differences and an irregular
-coverage boundary. Pooled registration error does not measure geographic accuracy
-or establish that every overlap is seamless.
-
-### Similarity backbone: refactor validation
-
-The refactor was checked on three consecutive real stereo pairs, resized to an
-800-pixel longest side. The original and reorganized implementations produced
-matching numerical CSV outputs and a pixel-identical final mosaic. This bounded
-integration check is not a full-sequence accuracy evaluation or a comparison
-against the visual-graph method. See [validation evidence](docs/validation.md).
-
-## Source organization
-
-- [`src/stereo_uav/visual_graph`](src/stereo_uav/visual_graph): feature verification, retrieval, topology, global optimization, reporting, and rendering.
-- [`src/stereo_uav/backbone`](src/stereo_uav/backbone): typed blocks, similarity initialization, projective corrections, persistent windows, and rendering.
-- [`tests`](tests): numerical, graph, stereo-residual, and propagation regression checks.
-- [`docs`](docs): algorithm definitions, migration guidance, and validation scope.
-- [`docs/references.md`](docs/references.md): research provenance, citation guidance, and references.
-- [`references.bib`](references.bib): verified BibTeX metadata for the principal references.
-- [`results`](results): reviewed experiment artifacts for these two algorithms.
-
-The original root script names remain as compatibility entry points. See the
-[layout and migration guide](docs/repository_layout.md) for configuration and result paths.
-
-## Validation
-
-```sh
-python -m pytest -q
-python uav_stereo_incremental_visual_graph_global_registration.py --self-test --output outputs/selftest
-```
-
-See [validation evidence and limits](docs/validation.md) before interpreting the
-archived experiment or the smoke run as an accuracy claim.
+[代码目录](docs/repository_layout.md) · [双目方法来源及引用范围](docs/references.md) · [BibTeX](references.bib) · [早期重构验证](docs/validation.md)

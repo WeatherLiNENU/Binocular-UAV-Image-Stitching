@@ -1,66 +1,23 @@
 # UAV 航拍拼接交接记录
 
-更新于 2026-12-13。工作区 `D:\UAV_improve`，Windows PowerShell。和用户用中文沟通。
+## 1. 当前版本
 
-## 1. 从这里接着做
+2026-12-13。单相机航拍的三条成图路径均已运行。默认的 [relief](relief.md) 使用平滑地形。[自适应版](adaptive_projection.md)增加局部平面检验，[多深度版](layered_projection.md)继续在高处接缝选择投影。新平航次实际改变了两对照片的投影。[静态对照和统计](../results/xinping)随仓库分发。
 
-用户要求纯视觉拼接，**先保证拼接效果，再考虑效率**。算法不限，可在指定环境里安装依赖。用户最近提出给不同三维网格配置不同的单应矩阵 $H$，再根据几何不确定性决定哪些地方做三维投影、哪些地方保留原始视角。用户重视数学推导，也会放大实拍图检查屋脊、窗框、道路和田垄。
+## 2. 本地实验目录
 
-现有推荐图由 `stereo_uav.relief` 生成。局部 $H$ 和风险判断已经在留出轨迹上做过实验，**还没有接入整幅图的渲染**。下一步最有价值的工作是保留现有成图作对照，先在操场旁长楼上做一次按区域切换投影模式的实图实验。若新会话只问原理，先回答问题，按用户最新指令决定是否改代码。
+保留原片及下列目录。它们不随 Git 仓库分发，渲染元数据记录了前序路径。
 
-先看 [新旧成图对比](../outputs/deliver/xinping_relief/viewer/index.html) 的“长楼中段”和 [局部网格风险图](../outputs/xinping_mesh_risk/risk.html)。前者对比二维网格版和当前地形投影版，后者展示单对照片的诊断。两页都能在本机浏览器直接打开。风险图引用原片的本机路径，找不到原片时可看[静态截图](../outputs/xinping_mesh_risk/map.png)。
+- `outputs/deliver/xinping_relief` 保存平滑地形、轨迹、相机、表面和留出观测。
+- `outputs/adaptive_checked` 保存自适应投影、标签和成图。
+- `outputs/layered_xinping` 保存逐视角深度、位移、决策和成图。
+- `outputs/xinping_mesh_risk` 保存第 5 节的早期点级实验，正式渲染不依赖该目录。
 
-**本地文件比远端新。** [原仓库](https://github.com/WeatherLiNENU/Binocular-UAV-Image-Stitching) 在交接时为 `main`，HEAD `5e4a8fb`。`quality/`、`relief/`、相应测试、工具和文档有未提交内容。`outputs/` 被 Git 忽略，最新实验脚本也在里面。只看 `git diff` 或重新克隆都会漏文件。不要清理工作区或覆盖既有成果。用户未要求提交、推送或上传航片。
+## 3. 复跑
 
-## 2. 文件和环境
+按照[首页](../README.md)的顺序运行。已有求解缓存时可从[自适应版](adaptive_projection.md)或[多深度版](layered_projection.md)文末的命令开始，将输入路径换成上面的本地目录，输出写入新目录。新平区域框仅用于统计。项目测试通过 55 项。
 
-| 项目 | 位置或用途 |
-|---|---|
-| Python | `D:\Anaconda\envs\eloftr_demo\python.exe`。已安装项目和 PyMaxflow |
-| 原片 | `D:\DJI_202607311510_023_新平\DJI_202607311510_023_新平`，70 张 5280 × 3956 的同相机 JPG |
-| 当前成图 | [高清 PNG](../outputs/deliver/xinping_relief/mosaic/mosaic.png)、[小图](../outputs/deliver/xinping_relief/mosaic/overview.jpg)、[覆盖掩膜](../outputs/deliver/xinping_relief/mosaic/mask.png)、[相对高度图](../outputs/deliver/xinping_relief/height.png) |
-| 计算缓存 | `outputs/deliver/xinping_relief/` 下的 `tracks.npz`、`bundle.npz`、`surface.npz`、`heldout.npz`。前两份足够复跑网格实验 |
-| 上一版 | `outputs/deliver/xinping70/optimized/`。其父目录是 `--reference` 参数，保留 `report.json` 和 `component_000/geometry.npz` |
-| 最新实验 | [probe.py](../outputs/xinping_mesh_risk/probe.py)、[choose.py](../outputs/xinping_mesh_risk/choose.py)、[view.py](../outputs/xinping_mesh_risk/view.py)、[交互页模板](../outputs/xinping_mesh_risk/risk_template.html) |
-| 证据 | [投影误差](../outputs/deliver/xinping_relief/evaluation.json)、[接缝统计](../outputs/deliver/xinping_relief/mosaic/seams.json)、[计时与校验](../outputs/deliver/xinping_relief/verification.json)、[风险分组](../outputs/xinping_mesh_risk/summary.json)、[选图对照](../outputs/xinping_mesh_risk/selection.json) |
-| 详细说明 | [地形版公式和复跑命令](relief.md)、[二维网格与双目流程](quality.md) |
-
-本地备份 `outputs/UAV_handoff_20261213.zip` 收录代码、测试、文档、风险实验脚本和关键统计。没有原始照片、大图、相机求解缓存或 Git 历史。换机器需另行保留数据，恢复后留意 `tracks.npz` 和旧版 `report.json` 内的绝对路径。原工作区可直接使用。
-
-## 3. 最快复跑办法
-
-在项目根目录依次执行。首次接手可先复跑风险实验，不必重新提取特征。脚本会把结果写回自身所在目录，下面先复制到新的同级目录，避免改动交付结果。
-
-```powershell
-Set-Location -LiteralPath 'D:\UAV_improve'
-$py = 'D:\Anaconda\envs\eloftr_demo\python.exe'
-$env:PYTHONPATH = 'src'
-$env:OPENBLAS_NUM_THREADS = '1'
-$env:MKL_NUM_THREADS = '1'
-$run = 'outputs/deliver/xinping_relief'
-$prev = 'outputs/xinping_mesh_risk'
-$work = 'outputs/handoff_check_' + (Get-Date -Format 'yyyyMMdd_HHmmss')
-New-Item -ItemType Directory -Path $work | Out-Null
-foreach ($name in 'probe.py','choose.py','view.py','risk_template.html') {
-    Copy-Item -LiteralPath "$prev/$name" -Destination $work
-}
-& $py "$work/probe.py" $run
-& $py "$work/choose.py" $run
-& $py "$work/view.py"
-& $py -m pytest -q
-```
-
-交接时在新目录复跑过。`summary.json`、`selection.json` 和 `risk.html` 与原件 SHA-256 一致。项目测试 43 项通过，有一条 anyio 的 pytest 弃用警告。测试套件没有自动覆盖 `outputs` 里的原型，需单独执行上述脚本。`view.py` 只重绘本航次示例，模板中的统计表和示例相机编号固定，换数据或改规则后应从新 JSON 生成表格。
-
-若要重跑当前完整成图，沿用上面的环境变量和解释器，输出到新目录。没有二维参考结果时，去掉 `--reference`。换航次时去掉新平特有的 `--regions`。
-
-```powershell
-$img = 'D:\DJI_202607311510_023_新平\DJI_202607311510_023_新平'
-$new = 'outputs/relief_' + (Get-Date -Format 'yyyyMMdd_HHmmss')
-& $py -m stereo_uav.relief --input $img --output $new --reference outputs/deliver/xinping70 --regions docs/xinping_regions.json
-```
-
-## 4. 当前成图如何生成
+## 4. 地形基线如何生成
 
 - [quality/mesh.py](../src/stereo_uav/quality/mesh.py) 是上一版。每张照片用一个全局单应矩阵加 7 × 9 网格的双线性残余位移。最早的 `visual_graph` 和 `backbone` 两套双目代码也保留着。
 - [relief/tracks.py](../src/stereo_uav/relief/tracks.py) 用 RootSIFT、图像检索、双向匹配构建 14,669 条多视角轨迹，种子 827 按整条轨迹留出 2,933 条。文件名仅用于排序与相邻候选。只用像素求解，不读 GPS、RTK、IMU、EXIF 朝向或标称焦距。
@@ -73,7 +30,7 @@ $new = 'outputs/relief_' + (Get-Date -Format 'yyyyMMdd_HHmmss')
 
 12,700 次留出预测中，二维版、当前地形投影、逐点三维预测的误差中位数分别为 5.56、2.60、0.96 原图像素。逐点三维预测允许其余视角单独估计点高，**0.96 不能当作成图精度**。相对高处的地形投影中位误差从二维版 176.93 升至 203.01 像素。接缝颜色通道平均绝对差的中位数从 19 降至 8，反映选缝效果，两版走线不同。
 
-## 5. 最新局部 H 实验的结论
+## 5. 早期局部 H 实验的结论
 
 `probe.py` 对每张来源照片各自构网。取该相机观测到的稳定训练三维点，投到去畸变的归一化像平面做 Delaunay 三角剖分。三角形内逆深度 $1/Z_s$ 按重心坐标插值，再投到目标相机并加回畸变。这与相应平面诱导的局部 $H$ 等价。每个来源视角有自己的三角网，尚未构建共享的世界网格或遮挡判定。
 
@@ -92,10 +49,6 @@ $new = 'outputs/relief_' + (Get-Date -Format 'yyyyMMdd_HHmmss')
 
 联合选择后，若仅保留两项都通过的 8,643 次，18 次超过 20 像素。另有 3,901 次可投影却未通过，156 次无投影。不能把筛选后的低错误率外推到全图。这些是点级跨视角预测，使用已知轨迹的可见相机列表，与第 4 节的多视角均值预测口径不同。每条长轨迹会贡献多次预测。结果来自同一航次，尚无跨航次泛化证据。
 
-## 6. 建议的下一次实验
+## 6. 下一步
 
-1. 先在 `src/stereo_uav/relief/` 旁或其中新增可选实验模块，迁移并测试有用的原型。沿用现有相机和轨迹缓存，保留 `relief` 默认路径作对照。长楼示例来源相机索引 11，目标 10 和 9，均从零开始。
-2. 把单对照片的风险转换到统一输出画布。候选三角面需要判断可见性、正深度、翻折和越界。屋檐与地面跨越深度断层时切开网格。同一连续表面可以共享顶点。一个来源像点投到另一个视角的 $H$ 不能直接当作画布到来源图的逆映射。
-3. 先比较两种模式。几何可靠区用局部三维平面投影，高风险或缺少支撑的区块用现有平滑地形和单一原片保护完整结构。再单独测试中等风险区的受限残余形变。让相邻区域的选图和边界协调，避免直接混合不同视角造成重影。
-4. 点级一致性依赖同名点。落地时用训练轨迹内部交叉验证或邻域证据，给无纹理区明确回退路径。保留外部检查集，不用目标像点真值选模式。比较最近来源、只看一致性、只看稳定性、联合策略，分别报告覆盖率、拒绝率、P95、大错位、接缝色差和耗时。
-5. 输出同尺度局部对照与接缝叠图，检查长楼校徽、上下两端窗框、跑道弧线、十字路口和田垄。检查重复、拉伸、黑洞与断线。确认没有用减少覆盖换取低误差，再评估速度。向用户区分已跑出的图、点级实验、尚未实现的设想。
+优先检查长楼两端。多深度版改善了部分窗框，但在受影响的留出匹配中仍有 12 对恶化。下一轮可用训练轨迹检查高分位错位，并在候选评分中加入屋脊直线约束。外部留出轨迹继续只用于评估。保留三版成图，分别核对覆盖、错位和接缝，再用其他航次验证阈值。

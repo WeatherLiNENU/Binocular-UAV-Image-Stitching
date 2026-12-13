@@ -25,3 +25,8 @@
 **/.DS_Store
 **/Thumbs.db
 **/*.html
+!/README.en.md
+/tools/relief_viewer.py
+/docs/xinping_views.json
+/docs/xinping_adaptive_views.json
+/docs/xinping_layer_views.json

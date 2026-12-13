@@ -3,9 +3,9 @@
 从项目根目录运行。单路照片放在同一目录，程序按文件名中的数字自然排序。双目照片分左右两个目录，按文件名中第一组数字同步，支持 `0001.png`、`Image0001_L.png` 和 `Image0001_R.png`。如果文件名以日期开头，请先统一帧号，以免同一天的多张照片出现重复编号。缺少配对的帧会提示并跳过。
 
 ```powershell
-$py = 'D:\Anaconda\envs\eloftr_demo\python.exe'
-& $py -m stereo_uav.quality --input 'D:\图像拼接数据集\images_nadir_RGB\images_nadir_RGB' --output outputs/my_orchard
-$root = 'D:\图像拼接数据集\MiningEights\Eights\JY-Baseline-15'
+$py = 'python'
+& $py -m stereo_uav.quality --input 'data/flight' --output outputs/my_orchard
+$root = 'data/stereo'
 & $py -m stereo_uav.quality --left "$root\ImageLeft" --right "$root\ImageRight" --output outputs/my_mine
 & $py -m stereo_uav.quality.rerender outputs/my_mine --reverse --output outputs/my_mine_reverse
 & $py -m stereo_uav.quality.replay results/visual_graph/data
@@ -30,7 +30,7 @@ $root = 'D:\图像拼接数据集\MiningEights\Eights\JY-Baseline-15'
 
 ```powershell
 & $py -m pip install -e ".[seams]"
-& $py -m stereo_uav.quality --input 'D:\DJI_202607311510_023_新平\DJI_202607311510_023_新平' --output outputs/new_flight --feature-side 2200 --megapixels 60 --seam-pixels 180000
+& $py -m stereo_uav.quality --input 'data/flight' --output outputs/new_flight --feature-side 2200 --megapixels 60 --seam-pixels 180000
 & $py -m stereo_uav.quality.ownership outputs/new_flight --output outputs/new_flight/optimized --step 12 --strength 0.4
 ```
 

@@ -10,6 +10,7 @@
 ├── src/stereo_uav/
 │   ├── relief/
 │   │   ├── tracks.py, bundle.py, surface.py, terrain.py
+│   │   ├── adaptive.py, layers.py, layer_warp.py, layered.py, layer_check.py
 │   │   └── seams.py, mosaic.py, evaluate.py, audit.py, __main__.py
 │   ├── quality/
 │   │   ├── matching.py, solve.py, mesh.py, render.py
@@ -24,9 +25,11 @@
 │       └── rendering.py, reporting.py, pipeline.py, cli.py
 ├── tests/
 ├── tools/
-│   └── relief_viewer.py, relief_viewer.html
+│   └── check_projection.py
 ├── docs/
 └── results/
+    ├── xinping/
+    ├── validation/
     └── visual_graph/
         ├── data/
         ├── mosaics/
@@ -35,7 +38,7 @@
 ```
 
 The root scripts are compatibility entry points and re-export the corresponding
-package APIs. Import new code from `stereo_uav.quality`, `stereo_uav.visual_graph` or
+package APIs. Import new code from `stereo_uav.relief`, `stereo_uav.quality`, `stereo_uav.visual_graph` or
 `stereo_uav.backbone`. The implementations remain separate: their edge semantics,
 state representations, objectives, and matching policies are not interchangeable.
 The published project/distribution name is `binocular-uav-image-stitching`; the
@@ -73,6 +76,6 @@ python -m pytest -q
 python uav_stereo_incremental_visual_graph_global_registration.py --self-test --output outputs/selftest
 ```
 
-All source comments, diagnostics, and maintained documentation use English.
+The [Chinese overview](../README.md) and [English guide](../README.en.md) link to the same code and results.
 Historical metrics are kept separate from refactor validation in
 [`validation.md`](validation.md).
