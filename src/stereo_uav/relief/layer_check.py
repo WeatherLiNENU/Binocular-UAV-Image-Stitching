@@ -133,13 +133,30 @@ def seams(sc, prev, current, pitch, patches, accepted):
     return audit.audit(sc, cases)
 
 
-def canvas_errors(root, sc, pitch, patches, accepted):
-    """Invert both camera maps on shared test tracks. Use no depth predictions."""
+def invert(sc, pitch, keys, initial, measured, deform):
+    uv = initial.copy()
+
+    def project(p):
+        return sample_grid(sc, p, keys, pitch, deform)[:, 0].astype(float)
+
+    for _ in range(12):
+        at = project(uv)
+        if np.max(abs(at - measured)) < 0.005:
+            break
+        jac = np.stack([project(uv + d) - at for d in np.eye(2) * 0.1], axis=2) * 10
+        uv += np.linalg.solve(jac, (measured - at)[..., None])[..., 0]
+    residual = np.linalg.norm(project(uv) - measured, axis=1)
+    if not np.isfinite(residual).all() or np.max(residual) > 0.05:
+        raise RuntimeError("Unresolved canvas inverse in matched tracks")
+    return uv * pitch
+
+
+def correspondences(root, sc, pitch, accepted, variants):
+    """Invert the same held-out observations in each version of the renderer."""
     _, C, R, K, shape, step, z, origin = sc
     with np.load(root / "tracks.npz") as data:
         i, t, xy = bundle.observations(data, True)
     L = max(shape)
-    out = {}
     for p, q in accepted:
         left, right = np.flatnonzero(i == p), np.flatnonzero(i == q)
         tracks, a, b = np.intersect1d(t[left], t[right], return_indices=True)
@@ -154,24 +171,19 @@ def canvas_errors(root, sc, pitch, patches, accepted):
             initial = (c[:, :2] + slope * (h[:, None] - c[:, 2:]) - origin) * (L / pitch)
             h = audit.heights(z, initial * pitch / step)
 
-        def invert(deform):
-            uv = initial.copy()
+        yield (
+            (p, q),
+            [
+                invert(sc, pitch, keys, initial, measured, patch).reshape(-1, 2, 2)
+                for patch in variants
+            ],
+        )
 
-            def project(p):
-                return sample_grid(sc, p, keys, pitch, deform)[:, 0].astype(float)
 
-            for _ in range(12):
-                at = project(uv)
-                if np.max(abs(at - measured)) < 0.005:
-                    break
-                jac = np.stack([project(uv + d) - at for d in np.eye(2) * 0.1], axis=2) * 10
-                uv += np.linalg.solve(jac, (measured - at)[..., None])[..., 0]
-            residual = np.linalg.norm(project(uv) - measured, axis=1)
-            if np.max(residual) > 0.05:
-                raise RuntimeError("Unresolved canvas inverse in matched tracks")
-            return uv.reshape(-1, 2, 2) * pitch
-
-        old, new = invert({}), invert(patches)
+def canvas_errors(root, sc, pitch, patches, accepted):
+    """Invert both camera maps on shared test tracks. Use no depth predictions."""
+    out = {}
+    for (p, q), (old, new) in correspondences(root, sc, pitch, accepted, [{}, patches]):
         e0, e1 = [np.linalg.norm(u[:, 0] - u[:, 1], axis=1) for u in (old, new)]
         moved = np.linalg.norm(old - new, axis=2).max(1) > 1
         stats = {}

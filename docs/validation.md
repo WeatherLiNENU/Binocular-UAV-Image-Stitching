@@ -1,74 +1,52 @@
-# Refactor validation
+# What the measurements mean
 
-Validation was performed on 2026-09-11. The working versions of the original two
-scripts were preserved outside the repository before editing. Machine-specific path
-fields in the published validation artifacts were later sanitized without changing
-the recorded numerical results.
+[Run the pipelines](../README.md) · [Adaptive planes](adaptive_projection.md) · [Layered seams](layered_projection.md) · [Joint warp](joint_projection.md)
 
-## Automated checks
+A low color difference at a seam can occur in a patch of uniform texture even when corresponding features are far apart. A good geometric fit can still put a seam through a window frame. Evaluate the projection, the selected source labels and the rendered image separately.
 
-- **25 regression tests passed**: the original 18 visual-graph tests plus seven
-  backbone tests covering typed block topology, unconstrained parallel stereo
-  displacement, parameter packing, similarity/correction decomposition, safety
-  penalties, residual dimensions, and two-block observation multiplicity.
-- **163 functions/classes compared structurally**: 100 backbone definitions and 63
-  visual-graph definitions retain their computational AST after normalizing module
-  configuration references and excluding documentation/error-message translations.
-  CLI entry points and the self-test class's import/path adaptation are outside
-  this structural comparison.
-- A wheel was built and installed into an isolated target directory. Both installed
-  package CLIs load and expose their documented options. Root compatibility entry
-  points remain available without an editable install.
-- Ruff import/error checks and formatting checks passed. Maintained repository text
-  was checked for remaining Chinese characters and broken local Markdown links.
+## Run the checks
 
-## Real-image differential integration check
+Install the optional dependencies and run the regression tests from the repository root. The tests use synthetic inputs and temporary files.
 
-The first three consecutive pairs from a non-distributed local input were resized to
-an 800-pixel longest side and renamed with purely numerical stems. Both original and
-refactored backbone pipelines received identical images, random seeds, one
-OpenCV thread, default numerical settings, and ordered-overwrite compositing.
+~~~sh
+python -m pip install -e ".[seams,test]"
+python -m pytest -q
+uav-visual-graph --self-test --output outputs/selftest
+~~~
 
-Both completed two blocks and produced final six-image mosaics. All **41 output
-artifacts** were checked: CSV schemas and non-path text fields match, numerical
-fields match within `rtol=atol=1e-10`, and final mosaic pixels are exactly equal.
-Output-directory paths necessarily differ and were excluded from text comparison.
+After generating the four terrain-based runs in the [quick start](../README.md#quick-start), run the following checks. Use the same original inputs and the same adaptive baseline for both seam refinements.
 
-The reorganized visual-graph pipeline also completed feature extraction, graph
-construction, global similarity/projective registration, and rendering on these
-six images. It produced one component with nine optimization edges. All-inlier
-RMSE was **2.9441 → 1.8110 → 1.3389 pixels** in the resized input coordinate system.
-This short sequence does not exercise long-range real-image retrieval; synthetic
-topology tests cover the relevant selection and retention rules.
+~~~sh
+python tools/check_projection.py outputs/terrain outputs/adaptive/mosaic
+python -m stereo_uav.relief.layer_check outputs/layered
+python -m stereo_uav.relief.layer_check outputs/joint
+python tools/check_structure.py outputs/layered outputs/joint
+~~~
 
-### Smoke renderings
+| Question | Measurement | Where to look |
+|---|---|---|
+| Does the model predict an omitted observation? | Distance in original image pixels | `evaluation.json` in the terrain run, `comparison.json` in the other runs |
+| Where does the renderer place a common feature? | Distance in canvas pixels between the two inverse solutions | `canvas` in the layered or joint comparisons |
+| How much extra bending does the warp introduce? | Maximum distance to each segment's deformed chord | `lines` in `outputs/joint/structure.json` |
+| Has a seam improved? | Absolute color disagreement before blending at cuts and on both sides | `seams` in `comparison.json` |
+| Did the correction remove coverage? | Pixels lost and gained between masks | `lost` and `gained` in `structure.json` |
 
-Backbone (ordered overwrite):
+## Prediction and placement
 
-![Backbone smoke mosaic](../results/validation/backbone_smoke.jpg)
+The terrain pipeline reserves complete tracks before bundle adjustment. For each reserved track, [the evaluator](../src/stereo_uav/relief/evaluate.py) hides one target feature, intersects the other rays with the surface, averages their horizontal positions and projects the estimate back into the target camera. Long tracks contribute more predictions. Dense matching still sees the images themselves, including the target photograph.
 
-Visual graph (projective registration and Graph-Cut):
+[The layered check](../src/stereo_uav/relief/layer_check.py) reports a depth prediction and an independent calculation of actual canvas placement. The latter uses the saved inverse sampling maps, including local offsets and bilinear interpolation. It solves for the canvas position corresponding to each observed pixel. The inverse must close within 0.05 source pixels. This measurement includes correspondences that the final choice of source may hide.
 
-![Visual-graph smoke mosaic](../results/validation/visual_graph_smoke.jpg)
+## Compare the same samples
 
-Both images were opened for inspection. They show the expected field coverage;
-local row offsets, visible seams, and irregular boundaries remain. Pixel equality
-between the old and new backbone renderings establishes refactor equivalence,
-not that the original geometry is error-free. These previews do not establish a
-controlled accuracy ranking between the algorithms.
+[check_structure.py](../tools/check_structure.py) requires the same adaptive base, source, grid pitch, canvas origin and dimensions. It checks the union of camera pairs changed by either version. For each pair, `all` includes every common held-out match. The `union` subset includes a match if either version moves either endpoint by more than one canvas pixel relative to the adaptive reference. Both versions are evaluated on that same subset.
 
-Machine-readable evidence and hashes are in
-[`results/validation`](../results/validation).
+Read the median, 95th percentile and worst error together. The `improved1` and `worse1` counts compare the joint warp with the default layered warp using a one-pixel margin. A good median can coexist with larger errors in a few regions.
 
-## Archived experiment and limits
+## Inspect lines and seams
 
-The archived 140-image visual-graph outputs were relocated without changing their
-data or image contents; their report was rewritten in English. Their recorded
-4.522-pixel projective RMSE remains a historical result. No new full-resolution,
-full-sequence benchmark was run for this repository cleanup.
+The line check redetects long edges in each rectified source at three samples per fine cell. It follows 17 equally spaced points along each segment. The optimizer uses a different sampling density. The evaluator keeps segments near the active seam with at least half their samples owned by the corresponding source in the baseline. It then maps the same source pixels through each renderer and measures maximum perpendicular distance to the line joining the moved endpoints. This is a test of added bending. It does not establish that edges from different photographs meet at the seam.
 
-The refactor does not resolve existing model limitations: projective parallax,
-center-based stereo approximations, duplicate shared stereo weighting, limited
-backbone optimization horizon, and possible discontinuity after failed blocks.
-See [algorithm definitions](algorithms.md). Performance, memory use, and geographic
-accuracy have not been benchmarked by these checks.
+[The adaptive comparison](../tools/check_projection.py) holds the original labels fixed for one test and recomputes the fine cut on the original surface for another. Use these to separate a projection change from a seam change. [The seam audit](../src/stereo_uav/relief/audit.py) samples color differences before blending and checks points displaced to both sides of the boundary. Inspect coverage masks and zoom into straight edges, repetitive textures and depth discontinuities before accepting a result.
+
+Generated reports can contain source paths and scene-specific measurements. Keep them in local output directories.

@@ -174,10 +174,14 @@ def jacobian_limits(old, new, changed):
 
 def candidate(sc, pair, box, pitch, delta, active, lab):
     """Reject foldovers, unsupported pixels and changes that fail on a fixed seam band."""
+    coords = pair_coords(sc, pair, box, pitch, delta)
+    return check_maps(sc, pair, coords, delta > 0, active, lab)
+
+
+def check_maps(sc, pair, coords, use, active, lab):
+    """Apply the same safety tests and local cut to any proposed pair of maps."""
     files, _, _, _, shape, *_ = sc
     i, j = pair
-    coords = pair_coords(sc, pair, box, pitch, delta)
-    use = delta > 0
     lo, hi = 1.0, 1.0
     for k, (before, after, valid) in zip(pair, coords):
         needed = cv2.dilate((lab == k).astype("uint8"), np.ones((19, 19), "uint8")) > 0
@@ -212,7 +216,7 @@ def candidate(sc, pair, box, pitch, delta, active, lab):
     return dict(stats, reason="accepted"), [b - a for a, b, _ in coords]
 
 
-def plan(sc, maps, initial, pitch):
+def plan(sc, maps, initial, pitch, observations=None):
     labels = initial.copy()
     occupied = np.zeros(labels.shape, bool)
     patches = {}
@@ -222,6 +226,29 @@ def plan(sc, maps, initial, pitch):
         if f is None:
             continue
         box, choices, active = f
+        if observations is not None:
+            from .structure import propose
+
+            record, solution = propose(
+                sc,
+                pair,
+                box,
+                pitch,
+                active,
+                labels[box],
+                observations,
+                occupied[box],
+                choices["depth"],
+            )
+            decisions.append(dict(pair=pair, **record))
+            if solution is not None:
+                trial, offsets, use, updated = solution
+                observations = (*observations[:2], updated)
+                labels[box] = trial
+                occupied[box] |= use
+                for k, d in zip(pair, offsets):
+                    patches.setdefault(k, []).append((box, d))
+            continue
         record = dict(pair=pair, selected="terrain", candidates={})
         decisions.append(record)
         best = np.inf

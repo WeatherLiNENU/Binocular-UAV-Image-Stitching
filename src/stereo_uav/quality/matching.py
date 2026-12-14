@@ -51,7 +51,7 @@ def inputs(directory=None, left=None, right=None):
         return files, 1
     if not (left and right):
         raise ValueError("Supply --input or both --left and --right")
-    # Support 000123_DJI_... as well as Image0123_L / Image0123_R.
+    # Read the first numeric frame ID, with or without a camera prefix.
     cfg = Config(FRAME_ID_REGEX=r"^\D*(\d+)")
     _, paths = load_stereo_pairs(Path(left), Path(right), cfg)
     return list(paths.values()), 2

@@ -1,31 +1,35 @@
-# How the mosaic chooses a projection
+# Registration and projection models
 
-For a near-nadir flight, a single surface can describe a field reasonably well. At a roof edge the same horizontal location can contain several visible surfaces. The optional adaptive and layered passes address these cases at different scales.
+[Terrain reconstruction](relief.md) · [Local planes](adaptive_projection.md) · [Depth at seams](layered_projection.md) · [Joint warp](joint_projection.md) · [2D mesh](quality.md) · [Stereo](#original-stereo-algorithms)
 
-```mermaid
+## Two decisions at each overlap
+
+Geometry determines **where to sample** each photograph. The source label determines **which photograph to show**. A graph cut can move a seam around a badly aligned feature without correcting its position. Conversely, a warp can improve alignment and still bend an edge. The [validation checks](validation.md) measure these effects separately.
+
+The single-camera pipeline starts with the smooth terrain surface. Each optional stage reads a previous result. The diagram follows the `consistent` plane policy and shows the two alternative ways to refine elevated seams.
+
+~~~mermaid
 flowchart TD
-    A[Multi-view tracks and bundle adjustment] --> B[Smooth terrain]
-    B --> C{Does a supported local plane predict better?}
+    A[Multi-view tracks and camera poses] --> B[Smooth terrain]
+    B --> C{Does a supported plane predict better?}
     C -->|Yes| D[Blend height corrections]
     C -->|No| E[Keep terrain height]
-    D --> F[Adaptive mosaic]
+    D --> F[Adaptive sampling maps]
     E --> F
-    F --> G{Do elevated regions have consistent depth?}
-    G -->|No| H[Keep adaptive projection]
-    G -->|Yes| I[Evaluate depth and roof warps]
-    I --> J{Valid warp and lower color error?}
-    J -->|No| H
-    J -->|Yes| K[Rank by color and distortion then recut the seam]
-```
+    F --> G{Do views agree on elevated depth?}
+    G -->|No| H[Keep adaptive mapping]
+    G -->|Yes| I{Which refinement was requested?}
+    I -->|Default| J[Try depth and roof hypotheses]
+    I -->|Joint| K[Fit two displacement fields with line constraints]
+    J --> L{Did sampling and appearance checks pass?}
+    K --> L
+    L -->|No| H
+    L -->|Yes| M[Choose the best candidate and recut locally]
+~~~
 
-### What counts as evidence?
+The caller chooses a pipeline and refinement policy. Within that policy, the solver decides where the available evidence justifies a correction. An unsupported region can keep its previous mapping while a nearby region changes. The thresholds below describe those decisions. They give no probability that a projection is correct.
 
-- **At a terrain node**, [adaptive.py](../src/stereo_uav/relief/adaptive.py) fits a plane to 16 nearby training points. Under `consistent`, each point is left out in turn and predicted in a second view. The median error must stay below 4 source pixels and the mean error capped at 20 pixels must beat terrain by more than 0.2 pixels. Geometry and dense support checks also apply. The correction fades to zero where support runs out. See the [derivation](adaptive_projection.md).
-- **At an elevated seam**, [layers.py](../src/stereo_uav/relief/layers.py) checks for ambiguous peaks and tests depth across views. [layer_warp.py](../src/stereo_uav/relief/layer_warp.py) rejects out-of-bounds samples, folded cells and local area ratios outside [0.48, 1.65]. Surviving candidates must reduce mean clipped color difference in a fixed band by at least 10%. Ranking penalizes distortion. The original mapping remains available throughout. See the [virtual viewpoint geometry](layered_projection.md).
-
-### Why check both geometry and appearance?
-
-A seam can avoid a misaligned window while the source images still disagree on its position. The [Xinping measurements](../results/xinping/layered.json) therefore separate depth predictions in source pixels, correspondence distances on the rendered canvas, and color errors at selected seams. Held-out feature coordinates are excluded from model selection, but dense matching uses pixels from the same flight. These thresholds do not express calibrated probabilities.
+The separate [2D mesh pipeline](quality.md) works with either one or two cameras. It tests a residual mesh against global projective alignment and can disable the mesh for an entire component. The original stereo methods below use different constraints on synchronized image pairs.
 
 ## Original stereo algorithms
 
@@ -33,14 +37,14 @@ This section covers the visual graph and similarity backbone only. Both
 methods estimate image-to-mosaic transformations from image correspondences. Neither
 method estimates calibrated 3D camera poses, reconstructs depth, or uses geolocation
 as an observation. A synchronized left/right input layout alone does not imply a
-stereo disparity or epipolar constraint; the two methods treat it differently.
+stereo disparity or epipolar constraint. The two methods handle synchronized observations differently.
 
 Both implementations are research adaptations of the two-stage registration pattern
 described by [Wang, Fu, and Xu (2025)](references.md#references). Their shared
 four-parameter first stage also follows the constrained global formulation used by
 [MegaStitch](references.md#references). See
 [research provenance and references](references.md) for a feature-level attribution
-map; repository-specific extensions should not be attributed to the cited papers.
+map of the two methods and their extensions.
 
 For image `i`, let `p_ik` denote a matched source pixel and let `w(H_i, p_ik)`
 denote its inhomogeneous projection under the image-to-global matrix `H_i`.
@@ -49,16 +53,15 @@ may downsample the canvas without changing the saved registration matrices.
 
 ## 1. Incremental visual graph with global registration
 
-Source: [`src/stereo_uav/visual_graph`](../src/stereo_uav/visual_graph).
-Compatibility entry point:
+See [`src/stereo_uav/visual_graph`](../src/stereo_uav/visual_graph).
+The compatibility wrapper is
 [`uav_stereo_incremental_visual_graph_global_registration.py`](../uav_stereo_incremental_visual_graph_global_registration.py).
 
 ### Input and candidate discovery
 
 The loader synchronizes left and right filenames by leading integer frame ID.
 Duplicate IDs within one stream are rejected. Unpaired frames are reported and
-excluded. Sequential candidates use offsets 1, 2, and 4 in the synchronized stream,
-not numerical differences between filename IDs.
+excluded. Sequential candidates use offsets 1, 2, and 4 counted by position in the synchronized stream.
 
 SIFT features are extracted once per image. Incremental FLANN retrieval uses up
 to 500 high-response descriptors per image. Each stereo pair queries historical
@@ -68,8 +71,7 @@ descriptors before adding its own descriptors. Retrieval excludes pairs less tha
 For a candidate pair-to-pair relation, all four LL, LR, RL, and RR image
 combinations undergo the same verification. Verification uses mutual Lowe-ratio
 matches, homography RANSAC, inlier count and ratio, mean reprojection error, and
-convex-hull spatial coverage in both images. Retrieval scores nominate candidates;
-they are not optimization measurements.
+convex-hull spatial coverage in both images. Retrieval scores only nominate candidates. Verified point matches supply the optimization residuals.
 
 ### Pair topology and image observations
 
@@ -86,13 +88,11 @@ ordinary 2D residual**, including same-time left/right matches. There is no sepa
 stereo rotation, scale, or disparity prior in this algorithm.
 
 Disconnected image components are solved independently with separate reference
-gauges. Their relative placement is not recovered by global registration; rendering
-them does not establish a common geometric coordinate system.
+gauges. Placing the resulting mosaics on a common canvas cannot establish their relative geometry.
 
 ### Two-stage registration
 
-The first stage is named `affine` in output files for historical compatibility, but
-its matrix is a four-parameter planar similarity, i.e. an element of `Sim(2)`:
+For historical compatibility, output files call the first stage `affine`. It uses a four-parameter planar similarity in `Sim(2)`.
 
 ```text
 H_i = [[ a_i,  b_i, c_i],
@@ -103,11 +103,11 @@ H_i = [[ a_i,  b_i, c_i],
 One image per connected component is fixed to identity. The remaining transforms
 minimize the sum of squared 2D matched-point differences. Translation parameters
 are scaled by 5000. The system is linear in these parameters and is solved using
-sparse LSMR; it is not a general six-degree-of-freedom affine fit. Wang et al.
+sparse LSMR. Wang et al.
 present the same shared-variable constraints (`a=e`, `b=-d`) and explicitly trace
 them to [MegaStitch](references.md#references).
 
-The second stage uses eight-parameter homographies initialized by the first stage:
+The second stage uses eight-parameter homographies initialized by the first stage.
 
 ```text
 H_i = [[a_i, b_i, c_i],
@@ -115,8 +115,8 @@ H_i = [[a_i, b_i, c_i],
        [g_i, h_i,   1]]
 ```
 
-For a component with `N` images, `M` edges, and `P` selected matches per edge,
-the implemented squared-residual objective is:
+For a component with `N` images, `M` edges and `P` selected matches per edge,
+the solver minimizes the following sum of squared residuals.
 
 ```text
 E = (1 / (M P)) sum_edges sum_k ||w(H_i,p_ik) - w(H_j,p_jk)||^2
@@ -129,9 +129,8 @@ q(H) = [a*b + d*e,
 ```
 
 The default `omega` is 800. In particular, the last penalty is the square of
-`g*g + h*h`, not a linear penalty on projective coefficients. This regularizer acts
-on the original matrix entries; it is not the correction-matrix safety penalty
-used by the second algorithm. This objective and the default `omega` and translation
+`g*g + h*h`, so the term is quartic in the projective coefficients. This regularizer acts
+on the original matrix entries. This objective and the default `omega` and translation
 scale follow [Wang et al.](references.md#references). SciPy least squares uses an
 analytic sparse Jacobian.
 The reference matrix remains identity.
@@ -157,11 +156,11 @@ RMSE does not establish metric map accuracy or seamless rendering everywhere.
 
 ## 2. Block-incremental registration with a rigid-stereo similarity backbone
 
-Source: [`src/stereo_uav/backbone`](../src/stereo_uav/backbone).
-Compatibility entry point:
+See [`src/stereo_uav/backbone`](../src/stereo_uav/backbone).
+The compatibility wrapper is
 [`UAV_Binocular_Camera_block_incremental_rigid_stereo_similarity_backbone_core.py`](../UAV_Binocular_Camera_block_incremental_rigid_stereo_similarity_backbone_core.py).
 
-This method retains the Wang-derived similarity-to-projective staging and spatially
+This method retains the two-stage registration and spatially
 distributed correspondence sampling described by
 [Wang et al.](references.md#references), but its fixed four-image blocks, typed stereo
 residuals, `G_i = S_i @ C_i` factorization, correction safety penalties, and persistent
@@ -193,7 +192,7 @@ ordinary edges, and permits a valid stereo edge only as an initialization bridge
 when needed. A bridge does not change the edge's objective type.
 
 Ordinary edges constrain both coordinates of matched points. Stereo edges use
-a shared transformed image-x direction `u_ij` and its perpendicular `n_ij`:
+a shared transformed image-x direction `u_ij` and its perpendicular `n_ij`.
 
 ```text
 r_perp,k = n_ij dot (w(H_i,p_ik) - w(H_j,p_jk))
@@ -203,27 +202,25 @@ r_scale  = log(s_i / s_j)
 
 The prior discourages relative rotation, relative scale, and normal displacement.
 It leaves displacement parallel to `u_ij` unconstrained. The direction rotates
-with the current pair; it is not fixed to the mosaic x axis. This is an image-plane
-rigidity assumption, not a calibrated epipolar model or a recovered stereo baseline.
+with the current pair. This image-plane prior requires no calibrated baseline and provides no stereo depth estimate.
 
 Ordinary residuals are normalized by the square root of the total ordinary match
 count. Stereo point residuals are normalized by the square root of the stereo match
-count; rotation and scale residuals by the square root of the stereo edge count.
+count. The solver divides rotation and scale residuals by the square root of the stereo edge count.
 The default normal weight is 9 with a 2-pixel sigma, rotation weight is 1 with a
-0.5-degree sigma, and log-scale weight is 1 with a sigma of **0.5**. The previous
-comment mentioning 0.02 did not describe the configured value.
+0.5-degree sigma, and log-scale weight is 1 with a sigma of **0.5**.
 
 The solver first performs an ordinary-only warm start, then applies stereo residual
 multipliers `sqrt(alpha)` with `alpha` equal to 0.1, 0.3, and 1.0 while retaining
 ordinary residuals. Similarity least squares uses componentwise Huber loss with
 `f_scale=4.0`. Therefore `alpha` is an energy multiplier only in the quadratic
-region; outside that region it also changes the effective robust threshold.
+region. Outside that region it also changes the effective robust threshold.
 Reported initial/final costs use the full, unrobustified squared-residual objective
 at `alpha=1`. These comparable diagnostics are distinct from SciPy's robust cost.
 
 ### Projective correction and propagation
 
-Global transformations are represented as:
+The global transformation composes two matrices.
 
 ```text
 G_i = S_i @ C_i
@@ -231,9 +228,9 @@ G_i = S_i @ C_i
 
 `S_i` is a similarity backbone. `C_i` is a local projective correction. The local
 second stage holds `S_i` fixed and optimizes selected eight-parameter corrections.
-Typed data residuals use the composed `G_i`; denominator and local-Jacobian
+Typed data residuals use the composed `G_i`. Denominator and local-Jacobian
 singular-value safety penalties act directly on `C_i` in image-normalized coordinates.
-These are soft penalties, not guaranteed hard bounds or proofs against folding.
+The penalties are soft, so folds remain possible.
 
 In the projective stereo term, rotation and scale come from the Jacobian at each
 image center. Normal matched-point residuals use the pair's shared local direction.
@@ -242,19 +239,15 @@ the entire image.
 
 Two adjacent blocks form a six-image persistent window. The oldest stereo pair is
 fixed, while the shared and new images' corrections can change. Both blocks' valid
-typed observations are retained. **The shared stereo observation occurs twice when
-both blocks contain it**: the implementation concatenates the original factors and
-does not deduplicate this observation. The refactor preserves that effective weighting.
+typed observations are retained. Concatenating the two blocks gives the shared stereo observation double weight when both contain it.
 
 The persistent solver discards factors whose endpoints are both fixed. For two
-fully matched blocks, this leaves 11 influential factor entries: the oldest stereo
-factor is excluded and the shared stereo factor still occurs twice. Local and
-persistent projective least squares use `soft_l1` loss with `f_scale=4.0`; reported squared-residual
-costs are not the same quantity as the solver's robust cost.
+fully matched blocks, 11 factor entries remain because the oldest stereo
+factor drops out and the shared stereo factor still occurs twice. Local and
+persistent projective least squares use `soft_l1` loss with `f_scale=4.0`. The reports give the squared residuals separately from the robust cost.
 
 After optimization, similarity components are absorbed back into `S_i` while
-preserving `G_i`. New blocks propagate only the similarity backbone, not a product
-of accumulated projective corrections. This limits one mechanism of projective
+preserving `G_i`. New blocks propagate only the similarity backbone. The local projective corrections stay with their original blocks. This limits one mechanism of projective
 drift, but it does not guarantee globally correct geometry.
 
 ### Execution and limitations
@@ -262,15 +255,14 @@ drift, but it does not guarantee globally correct geometry.
 This is a fixed-lag local optimization method. Once images leave the active window,
 their states are not jointly readjusted by a later full-history solve. There is no
 long-range retrieval or global loop-closure mechanism in this implementation.
-Accumulated transforms and final rendering still grow with sequence length; a
-bounded optimization window is not a constant-memory whole application.
+Accumulated transforms and final rendering still grow with sequence length.
 
 If successful-block continuity is lost, the original pipeline may start a new
 segment. Such segments do not acquire a verified relative registration simply by
 appearing in the same output canvas. Inspect block status reports before treating a
 final mosaic as a single connected map.
 
-Graph-Cut is disabled by default: later valid pixels overwrite earlier ones. The
+With graph cuts disabled by default, later valid pixels overwrite earlier ones. The
 CLI's `--graphcut` option enables the existing seam-selection path. Preview scaling
 and reduced seam ROIs do not alter saved global transformations.
 
@@ -284,9 +276,4 @@ and reduced seam ROIs do not alter saved global transformations.
 | Long-range constraints | Verified retained tree/loop relations | No long-range retrieval or loop closure |
 | Projective regularization | Four penalties on global matrix entries | Denominator and singular-value penalties on local corrections |
 | Propagation state | Graph traversal initialization followed by global solve | Similarity backbone with local projective corrections |
-| Default compositing | Sequential Graph-Cut | Ordered overwrite; optional Graph-Cut |
-| Evidence in this repository | Archived 140-image experiment and regression validation | Regression validation and bounded real-image smoke comparison |
-
-The repository does not provide a controlled full-dataset comparison proving that
-either method is more accurate or faster. Such a comparison requires the same
-images, resolution, correspondence budget, rendering settings, and failure criteria.
+| Default compositing | Sequential Graph-Cut | Ordered overwrite with optional graph cut |

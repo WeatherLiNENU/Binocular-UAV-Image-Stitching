@@ -10,7 +10,6 @@
 !/tests/
 !/tools/
 !/docs/
-!/results/
 !/uav_stereo_incremental_visual_graph_global_registration.py
 !/UAV_Binocular_Camera_block_incremental_rigid_stereo_similarity_backbone_core.py
 
@@ -25,8 +24,21 @@
 **/.DS_Store
 **/Thumbs.db
 **/*.html
-!/README.en.md
-/tools/relief_viewer.py
-/docs/xinping_views.json
-/docs/xinping_adaptive_views.json
-/docs/xinping_layer_views.json
+
+# Publish only the reviewed guides, preview, and evaluation scripts.
+/docs/*
+!/docs/algorithms.md
+!/docs/references.md
+!/docs/repository_layout.md
+!/docs/validation.md
+!/docs/quality.md
+!/docs/relief.md
+!/docs/adaptive_projection.md
+!/docs/layered_projection.md
+!/docs/joint_projection.md
+!/docs/images/
+/docs/images/*
+!/docs/images/preview.jpg
+/tools/*
+!/tools/check_projection.py
+!/tools/check_structure.py

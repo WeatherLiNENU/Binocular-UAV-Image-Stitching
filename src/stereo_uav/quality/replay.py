@@ -62,5 +62,5 @@ def replay(directory):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("data", type=Path, nargs="?", default=Path("results/visual_graph/data"))
+    parser.add_argument("data", type=Path, nargs="?", default=Path("outputs/graph/data"))
     print(json.dumps(replay(parser.parse_args().data), indent=2))

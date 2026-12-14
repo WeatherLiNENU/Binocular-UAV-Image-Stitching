@@ -1,108 +1,62 @@
-# 纯视觉航拍拼接
+# Projective registration with a residual mesh
 
-从项目根目录运行。单路照片放在同一目录，程序按文件名中的数字自然排序。双目照片分左右两个目录，按文件名中第一组数字同步，支持 `0001.png`、`Image0001_L.png` 和 `Image0001_R.png`。如果文件名以日期开头，请先统一帧号，以免同一天的多张照片出现重复编号。缺少配对的帧会提示并跳过。
+[Quick start](../README.md) · [Stereo algorithms](algorithms.md#original-stereo-algorithms) · [Code](../src/stereo_uav/quality)
 
-```powershell
-$py = 'python'
-& $py -m stereo_uav.quality --input 'data/flight' --output outputs/my_orchard
-$root = 'data/stereo'
-& $py -m stereo_uav.quality --left "$root\ImageLeft" --right "$root\ImageRight" --output outputs/my_mine
-& $py -m stereo_uav.quality.rerender outputs/my_mine --reverse --output outputs/my_mine_reverse
-& $py -m stereo_uav.quality.replay results/visual_graph/data
-& $py -m pytest -q
-```
+Use this path for 2D registration with one camera or two synchronized streams. It fits a global transform for each image and checks whether adding a local mesh improves alignment. For explicit camera poses and relative terrain, use the [terrain pipeline](relief.md).
 
-每次运行指定新的输出目录。先打开 `report.json` 看连通分量和每个分量的照片数，再看各 `component_XXX` 下的 `preview.jpg`。完整出图为 `mosaic.png`，`mask.png` 的白色表示有图像覆盖。边缘的黑色空白没有填补。所有拍到同一位置的照片都可以参与配准，渲染时图割只选取其中部分像素。
+~~~sh
+uav-quality --input data/flight --output outputs/mono
+uav-quality --left data/left --right data/right --output outputs/stereo
+~~~
 
-| 参数 | 默认值 | 用途 |
-| --- | ---: | --- |
-| `--feature-side` | 1600 | 检测特征时的最长边上限，原图坐标保留。小目标较多时可试 2200 |
-| `--megapixels` | 40 | 每个分量画布约 4000 万像素的预算，另有 30000 像素的长边限制。提高数值会增加内存和渲染时间 |
-| `--seam-pixels` | 120000 | 每次图割的像素预算。细长结构容易被接缝切开时可增加 |
-| `--workers` | 4 | CPU 特征提取与图像对验证的并发数 |
-| `--reverse` | 关闭 | 反向融合，保留同一组配准几何。建议在高楼屋顶、山坡等视差明显的区域对照两个方向 |
+Choose one command. The single-camera loader sorts names naturally. The stereo loader pairs the first numeric group in each filename, skips missing partners and rejects duplicate IDs. Matching numeric stems work across all three stereo methods.
 
-用 `quality.rerender` 可以单独调整融合顺序、画布大小或图割预算，跳过匹配和几何求解。请使用本机生成的可信结果，并保留原图位置和内容。该命令检查图像尺寸，无法识别同尺寸的内容替换。它把新成图和 `render.json` 写入另一个目录，继续引用原来的几何文件。
+## Pair verification and graph construction
 
-## 多视角接缝优化
+[matching.py](../src/stereo_uav/quality/matching.py) extracts SIFT features, suppresses duplicate positions and applies the RootSIFT transform. It combines sequential neighbors with votes from a shared descriptor index. Each proposed edge must pass reciprocal descriptor tests and a robust homography fit with USAC_MAGSAC.
 
-如果照片暗角明显，或顺序融合的接缝穿过教学楼等高差较大的区域，可在单个连通分量上复用已有配准结果。下例使用新平原片。第二条命令生成基础结果，第三条只重新渲染。输出目录需使用新名称。
+Verification requires at least 16 inliers and at least 28% support. The convex hull of the inliers must cover at least 2.5% of each image. A local Jacobian test at the correspondence centroid rejects reflected or severely distorted fits. A verified edge supplies point matches to the global solver. Its pairwise homography is not chained into the final mosaic.
 
-```powershell
-& $py -m pip install -e ".[seams]"
-& $py -m stereo_uav.quality --input 'data/flight' --output outputs/new_flight --feature-side 2200 --megapixels 60 --seam-pixels 180000
-& $py -m stereo_uav.quality.ownership outputs/new_flight --output outputs/new_flight/optimized --step 12 --strength 0.4
-```
+## Centered projective solve
 
-对画布上每隔 12 像素采样的点，先选靠近照片中心的视角，排除极端边角。使用加权 Potts 模型，若相邻点来自不同照片则增加代价。多视角颜色差异越大，接缝穿过该处的代价越高。程序正反各遍历一次照片，用二元图割执行 α 扩展。此法近似求解，不能保证全局最优。`labels.npy` 是低分辨率来源编号，按报告内文件顺序从零开始编号，-1 表示无覆盖。原图只在被选中的区域重采样，接缝处窄带融合。边缘覆盖可能略有减少，细小目标仍可能被接缝切开。
-
-## 几何模型
-
-输入仅使用图像像素、尺寸、顺序和双目配对关系。程序忽略 EXIF 朝向，不读取定位、姿态、相机标定或视差文件。双目中的两张照片各自拥有变换，不要求已知基线。结果以相对像素为单位，不提供地理坐标、地表高程或测量精度。
-
-1. 每张图提取一次 SIFT，做 L1 归一化后逐元素开方得到 RootSIFT。每个时刻检查同一时刻及前两个时刻的候选。全序列描述子检索再为每张图提议至多六个远距离候选。候选要通过双向近邻、MAGSAC 单应拟合、凸包面积和局部形变检查。对通过的每条边，约五分之一的对应点只用于后续检查。
-2. 用内点数作为边权建立最大生成树，在边上解单位尺度的二维正交 Procrustes 问题，获得旋转和平移初值。这样即使相邻航带反向飞行，也无需从零旋转开始迭代。
-3. 先优化相似变换，随后放开剪切和透视。对第 $i$ 张图，令 $c_i$ 为图像中心，$L$ 为同一分量中照片长边的中位数，$x=(p-c_i)/L$。全局映射写成
+[solve.py](../src/stereo_uav/quality/solve.py) subtracts each image center and divides by the median long side. A maximum-support spanning tree supplies initial rotations and translations. For normalized coordinates $(x,y)$ the model is
 
 $$
-F_i(x)=t_i+\frac{A_ix}{1+q_i^\top x},\qquad
-A_i=\begin{pmatrix}a_i+u_i&v_i-b_i\\ b_i+v_i&a_i-u_i\end{pmatrix}.
+f_i(x,y)=
+\begin{bmatrix} t_x\\ t_y\end{bmatrix}
++\frac{1}{1+gx+hy}
+\begin{bmatrix}
+a+u & v-b\\
+b+v & a-u
+\end{bmatrix}
+\begin{bmatrix}x\\y\end{bmatrix}.
 $$
 
-因为 $J_{F_i}(0)=A_i$，平移 $t_i$ 不影响中心的局部尺度。将整张拼接图平移也不会改变下面的形状惩罚。全局阶段令首图 $t_0=0,b_0=0$，让首图的尺度和倾斜同样接受观测约束。对 $N$ 张图、$M$ 条边，投影阶段最小化
+The initial similarity stage frees rotation, uniform scale and translation. Two robust refinement stages introduce shear $(u,v)$ and perspective $(g,h)$. The first image anchors position and orientation while retaining scale freedom. Priors discourage excessive scale change, shear and perspective without penalizing absolute position. A trial update must lower the objective and satisfy scale, shear and denominator checks.
+
+Each connected component has its own coordinate frame. After the initial fit, the pipeline can discard edges with unusually large median discrepancies and solve the resulting components separately. Check `report.json` for rejected links and separate components.
+
+## Residual displacement and fallback
+
+For each image, [mesh.py](../src/stereo_uav/quality/mesh.py) places a $7\times9$ control mesh in native pixel coordinates. With bilinear basis $B_i$ and control displacement $d_i$, the map becomes
 
 $$
-\begin{aligned}
-E={}&\sum_{e=(i,j),k}w_e\,\rho_\delta(\|F_i(x_{ik})-F_j(x_{jk})\|^2)\\
-&+\frac{M}{N}\sum_i\left[
-0.05^2(\sqrt{a_i^2+b_i^2}-1)^2
-+0.055^2(u_i^2+v_i^2)+0.012^2\|q_i\|^2\right],\\
-\rho_\delta(s)={}&2\delta^2(\sqrt{1+s/\delta^2}-1).
-\end{aligned}
+w_i(p)=\pi(H_i\tilde p)+B_i(p)d_i.
 $$
 
-每条边取至多 160 对点，按实际样本数 $n_e$ 赋权 $w_e=1/\sqrt{n_e\,\mathrm{median}(n_e)}$。对纹理特别密集的边，总权重随点数的平方根增长。解析雅可比的透视项为 $-(A_ix)x^\top/(1+q_i^\top x)^2$。稀疏阻尼迭代只接受目标不增且几何有效的步长，$\delta$ 从 0.015 降到 0.007。每轮求解后按边计算训练点的误差中位数，先剔除超过 $\max(0.038L,0.30\,m_{\max})$ 的边，再重新分组求解，$m_{\max}$ 为本轮最大的边中位数。断开的分量独立输出。
+Here $\tilde p$ is the homogeneous pixel and $\pi$ divides by the last coordinate. The fit reduces distances between corresponding mapped points while penalizing displacement magnitude and its first and second differences. A scale limit bounds the correction relative to the projective mapping.
 
-## 局部校正和接缝
+[cli.py](../src/stereo_uav/quality/cli.py) sets aside a subset of matches on each verified edge. If the residual mesh increases RMSE on this subset, the component keeps its global transforms and sets all mesh displacements to zero. Because this subset selects the model, its score should be treated as a validation diagnostic. The terrain solver uses a different split, by whole multi-view track.
 
-一张照片只有一个单应矩阵时，屋顶和地面可能无法同时对齐。每张图再设一个 7 行 9 列的位移网格 $D_i$。用 $B_i(p)$ 表示像素在所在格子四角的双线性权重，$\pi$ 表示齐次坐标除法，最终映射为
+## Rendering and replay
 
-$$
-W_i(p)=\pi(H_i[p^\top,1]^\top)+B_i(p)D_i .
-$$
+[render.py](../src/stereo_uav/quality/render.py) inverts the map, balances overlap exposure, selects graph-cut seams with a bounded pixel budget and blends narrowly at the boundary. Each `component_NNN/` directory stores its geometry, mosaic, preview and mask. Use `--megapixels` to limit canvas size and `--seam-pixels` to control the seam solver's working resolution.
 
-固定 $H_i$ 后，网格位移线性地进入 $W_i(p)-W_j(p')$。每条边最多用 280 对点，联合解所有网格，惩罚位移幅度、相邻差和二阶差。用三轮重加权减小局部离群点的影响。位移峰值限制在原图长边的 5% 以内，位移场的导数上界限制在单应最小局部伸缩下界的 42% 以内。若检查点 RMSE 增大，整组回退到全局单应。
+To inspect sensitivity to composition order, rerender from the saved geometry. For a single connected component, the second command below performs a separate global source-label selection.
 
-变换保存在 `geometry.npz` 的 `H` 和 `field` 中，顺序与报告的 `files` 相同。`ids` 是输入序列中的零起始下标。画布像素等于 `scale * (W - origin)`。渲染按图像外接区域反向采样，先按重叠区亮度估计增益，再用平滑色差做局部补偿。在有多个视角的区域，若检测到成片高光并且另一张明显较暗，优先使用较暗的实拍像素。其余区域使用 GraphCut，接缝附近窄带混合。不同视角的明亮屋顶也可能触发高光判断。
+~~~sh
+python -m stereo_uav.quality.rerender outputs/mono --reverse --output outputs/reverse
+python -m stereo_uav.quality.ownership outputs/mono --output outputs/ownership
+~~~
 
-## 如何读实验数据
-
-`quality.replay` 读取旧版保存的图和点坐标，在同一批选点上重新拟合。每条边排除与训练点完全相同的四元坐标，包含重复项。旧版使用其保存的投影矩阵。误差是对应点投到同一相对坐标系后的欧氏距离，按所有检查点合并统计，单位为像素。
-
-| 归档 140 张，478 条边 | RMSE | 中位数 | 95 分位 | 最大值 |
-| --- | ---: | ---: | ---: | ---: |
-| 原 visual_graph | 4.318 | 1.979 | 8.800 | 74.128 |
-| 新全局模型 | 4.490 | 1.903 | 8.334 | 100.074 |
-| 新全局模型加网格 | 2.571 | 0.800 | 4.144 | 73.930 |
-
-使用 19,120 对训练点和 664,063 对检查点。新全局模型单独使用时 RMSE 略升，主要改善来自网格。检查点参与过原始 RANSAC，开发中也参考了这些数值调参，因此这组实验衡量的是已知图上的拟合表现。仓库没有分发对应原片，无法由此评价原始 140 张照片的新接缝。
-
-在 MiningEights 的 JY-Baseline-15 前 10 对图上，另用原 visual_graph 默认配置生成 36 条边，1,440 对选点，3,700 对检查点。相同图上 RMSE 从 3.486 降到 1.832，95 分位从 6.729 降到 3.755。两种方法均将缺帧后的第 11 帧单独成图。
-
-直接从新照片运行时，`global_check` 和 `mesh_check` 来自通过几何验证、未参与全局和网格拟合的检查点。由于这些点还用于选择是否保留网格，结果只能用作内部诊断。不同匹配器的内点集合不同，不能把各自的误差直接相减。阶段记录中的 `limit` 表示达到迭代上限，`stalled` 表示当前步未被接受，两者均不表示已收敛。
-
-斜拍、地形起伏、重复纹理、树冠、移动车辆和水面都可能产生局部错位。查看成品时应放大检查道路、楼顶边缘和跨航带连接，尤其留意最大误差较大的区域。特征索引常驻内存，稀疏直接求解的峰值内存还取决于图结构。超大航区建议先分区试跑。
-
-## 本机端到端实验
-
-在 Core Ultra 7 155H、Python 3.10、OpenCV 4.10 的 CPU 环境运行。下表使用默认参数，三组数据各形成一个连通分量。误差单位为渲染缩放前的相对像素。总耗时包含特征、匹配、优化、正向融合和图片写入。部分任务同时运行，单次计时仅供估算。
-
-| 数据 | 张数 | 保留边数 | 输出宽 × 高 | 全局 RMSE | 加网格 RMSE | 95 分位 | 总耗时 |
-| --- | ---: | ---: | --- | ---: | ---: | ---: | ---: |
-| MiningEights JY-Baseline-15 | 232 | 1607 | 4123 × 4733 | 4.88 | 2.43 | 4.30 | 152.02 秒 |
-| images_nadir_RGB | 84 | 484 | 4676 × 8561 | 3.10 | 2.19 | 4.08 | 82.65 秒 |
-| yongzhou-small | 61 | 312 | 6861 × 5835 | 7.36 | 4.74 | 9.10 | 62.43 秒 |
-
-三组的全局精调均达到默认迭代上限。矿区、果园和永州的最大检查点误差分别为 95.97、18.68 和 77.59 像素。矿区再次反向融合耗时 39.72 秒，正反两版覆盖掩码一致。反向版的屋顶采光带断线减少，中部仍有间距异常。永州桥边的水面还有局部色差。
-
-另取矿区按编号排序的前 10 对照片，将原片复制为纯数字文件名，分别运行旧 visual_graph 和新流程。旧版 24.28 秒，新版 9.95 秒。旧版同时渲染相似和投影两套结果，且诊断文件更多。这个差值反映默认工作流程的总耗时，不能据此推算相同渲染任务或优化器的加速倍数。
+Keep the original photographs in place. If you have already run the incremental visual graph, `python -m stereo_uav.quality.replay outputs/graph/data` compares the saved transforms and a new mesh fit on the graph's unused inlier points. Supply your own graph directory.

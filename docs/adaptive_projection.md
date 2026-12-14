@@ -1,19 +1,30 @@
-# 让拼接算法自行判断局部平面是否可用
+# When can a local plane replace terrain?
 
-新平这 70 张照片上，农田和长楼需要分别处理。农田里，一小块坡面往往比平滑地形更贴近实际起伏。长楼屋檐附近，同一片邻域可能同时包含屋顶、立面和地面。即便多次拟合得到的平面很接近，三种表面也不一定能用这个平面解释。
+[Terrain](relief.md) · [Layered projection](layered_projection.md) · [Evaluation](validation.md)
 
-[长楼下段窗框对照](../results/xinping/windows.png)左边为平滑地形，右边为自适应地形。[红线](../results/xinping/edges.png)标出换图位置。[逐项统计](../results/xinping/adaptive.json)显示，原版和实验版均为 12,190 × 15,100，覆盖掩膜逐像素相同，共 155,800,431 个像素，未发现封闭空洞。
+A sloping patch can be flatter than the terrain estimate suggests. At a depth discontinuity, a plane fitted to a mixture of points on the ground and roof can be stable yet predict the wrong image location. The adaptive pass checks both the geometry of the fit and its ability to predict points left out of that fit.
 
-## 画布上如何选择投影
+~~~sh
+python -m stereo_uav.relief.mosaic outputs/terrain outputs/adaptive/mosaic --adaptive consistent
+~~~
 
-[adaptive.py](../src/stereo_uav/relief/adaptive.py) 沿用 [地形版](relief.md) 的相机、世界坐标和稠密扫描。相对高度轴向下，原片长边为 $L$。局部平面直接定义在统一画布上。设 $p=(X,Y)$，以节点 $p_0$ 为中心，取最近的 16 个训练三维点，令 $r$ 为最远点到中心的水平距离。设计矩阵第 $j$ 行为 $a_j^\top=[(p_j-p_0)^\top/r,1]$。平面参数和中心高度满足
+## Fit in shared coordinates
+
+[adaptive.py](../src/stereo_uav/relief/adaptive.py) selects stable training tracks with bundle RMS below 2.5 source pixels and $|Z|<0.38$. At each candidate center $p_0=(X_0,Y_0)$ it takes the 16 nearest training points in horizontal distance. Let $r$ be the distance to the farthest of these points. Each row of the design matrix is
 
 $$
-\beta=(A^\top A)^{-1}A^\top Z,\qquad h=\beta_3,\qquad
-g=\beta_{1:2}/r,\qquad Z(p)=h+g^\top(p-p_0).
+a_j^\top=\left[(p_j-p_0)^\top/r,\ 1\right].
 $$
 
-对针孔相机 $i$，在加回畸变之前，平面到相机的齐次映射为
+For a full-rank fit with height vector $Z$,
+
+$$
+B=(A^\top A)^{-1},\qquad
+\beta=B A^\top Z,\qquad
+g=\beta_{1:2}/r,\quad h=\beta_3.
+$$
+
+The local surface is $z(p)=h+g^\top(p-p_0)$. Before applying intrinsics and distortion, the plane induces a camera mapping proportional to
 
 $$
 H_i=R_i
@@ -24,80 +35,43 @@ g_x&g_y&h-g^\top p_0-C_{iz}
 \end{bmatrix}.
 $$
 
-实际渲染先把各节点相对原地形的高度改变量插值到公共网格，再用相机外参和畸变模型反查原片。因此局部平面提供高度约束，过渡区没有单一的固定 $H$。这种处理允许两个相邻平面平滑衔接，避免在屋檐处把来自不同照片的像素按可信度直接混色。
+This formula explains the local geometry. The renderer interpolates height corrections on a shared grid, so a transition between patches need not follow a single homography.
 
-### 用没参加这一轮平面拟合的点检查预测
+## Predict an observation with one point omitted
 
-轮流去掉第 $j$ 个训练点。写 $B=(A^\top A)^{-1}$、$\ell_j=a_j^\top B a_j$，则删点后的正规方程为 $(A^\top A-a_ja_j^\top)\beta_{-j}=A^\top Z-a_jZ_j$。代入完整解得到
+The leverage $\ell_j=a_j^\top B a_j$ measures the influence of the observation. Removing point $j$ subtracts $a_j a_j^\top$ from the normal matrix and $a_j Z_j$ from the right-hand side. Substituting the full solution gives the delete-one fit
 
 $$
 \beta_{-j}=\beta-\frac{B a_j(Z_j-a_j^\top\beta)}{1-\ell_j}.
 $$
 
-每条训练轨迹选一对相距较远的相机。先从首个视角找最远的来源，再从来源找最远的目标。设来源像点的射线为 $p(Z)=a+bZ$，代入删点平面，解得
+For each training track the algorithm chooses two well-separated views by camera-center distance. Write the source ray as $p(z)=a+bz$. Its intersection with the delete-one plane is
 
 $$
-Z_*=\frac{h_{-j}+g_{-j}^\top(a-p_0)}{1-g_{-j}^\top b}.
+z_*=\frac{h_{-j}+g_{-j}^\top(a-p_0)}{1-g_{-j}^\top b}.
 $$
 
-把 $(p(Z_*),Z_*)$ 投进目标相机，计算与目标像点的距离 $e_j$。同一来源射线与平滑地形相交得到基准误差 $e_j^0$。这里删点只针对局部拟合，训练轨迹已经参加相机估计，也提供了邻域位置。外部留出轨迹不进入模式选择。
+Project that intersection into the second camera and measure the distance to the observed feature. Call this error $e_j$ and the error of the same ray intersecting smooth terrain $e_j^0$. Both are in original image pixels. Leaving a point out here excludes it from the local plane only. It can still have contributed to camera estimation. The external validation tracks remain separate.
 
-本次成图采用 **consistent** 规则。16 个误差的中位数须低于 4 原图像素，并且 $\operatorname{mean}\min(e_j,20)+0.2<\operatorname{mean}\min(e_j^0,20)$。另有三种对照。stable 要求 $L\max_j|h_{-j}-h|<3$，这是相对高度扰动的尺度指标。joint 要求同时满足两项。unchecked 跳过这两项检验，仍保留所有几何和稠密支持限制。
+## Acceptance rules
 
-公共限制包括 $r<0.065$、满秩、中心预测杠杆值小于 0.28、最大样本杠杆值小于 0.85、坡度模小于 0.22、正深度及射线交点条件。局部中心高度与平滑地形相差须小于 0.018。邻域内超过 72% 的扫描格须同时满足相关分数大于 0.10、高度与地形相差小于 0.024。阈值按新平的相对尺度选取。
+All policies require a well-conditioned neighborhood, positive depth and a safe ray intersection. The implementation bounds the radius below 0.065, slope norm below 0.22, center leverage below 0.28 and maximum sample leverage below 0.85. The center height must differ from terrain by less than 0.018. More than 72% of the surrounding sweep samples must have confidence above 0.10 and agree with terrain within 0.024. Height and radius thresholds use the [relative coordinate system](relief.md).
 
-网格间距约为 $0.012L$ 输出像素。通过检查的中心以有限范围高斯核投票，支持稀疏处逐渐回到平滑地形。对相邻格的高度修正再限制变化幅度，避免突然拉伸。[权重图](../results/xinping/weight.png)中白色表示局部修正权重大，黑色表示沿用地形或没有覆盖。权重没有经过概率校准。按有效的 5 像素选图网格统计，16.79% 权重至少为 0.5，7.46% 介于 0 和 0.5 之间，75.75% 为零。
+| `--adaptive` value | Additional evidence required |
+|---|---|
+| `consistent` | Median delete-one error below 4 pixels and a drop of more than 0.2 pixels in mean error after clipping each error at 20 pixels |
+| `stable` | Maximum change in center height after deleting one point, multiplied by the source long side $L$, below 3 |
+| `joint` | Both of the preceding tests |
+| `unchecked` | Only the shared geometry and support checks, useful for an ablation |
 
-### 高差大的建筑如何处理
+### Worked example
 
-[mosaic.py](../src/stereo_uav/relief/mosaic.py) 沿用原有狭长高处检测。在地形上估计同一屋顶中心通过不同相机形成的落点，给落点与主视角相距小于 $0.04$ 长边单位的视角额外偏好。主视角无法覆盖整栋楼时，邻近视角更有机会接替。相机编号、建筑位置和人工检查框都不参与规则。
+Suppose a patch passes all shared checks. Its median delete-one error is 2.1 pixels. The clipped mean falls from 3.0 to 2.9 pixels. The plane still fails `consistent` because the gain is only 0.1 pixel. If the clipped mean falls to 2.6 instead, the 0.4-pixel gain passes. These numbers illustrate the rule.
 
-长楼中段继续使用第 12 张照片。下段沿屋顶检查线原来从第 12 张换到第 10 张，现在换到第 11 张。原接缝横穿的窗框恢复连贯。[新接缝](../results/xinping/edges.png)移到了更靠下的屋面和窗户之间，仍有透视变化和局部折角，楼底轮廓相对道路的位置也变了。长楼上端仍有换图痕迹。当前方法没有为屋顶和立面分别建模，也没有实现逐像素遮挡判定。
+## How the projection changes
 
-## 留出验证
+Accepted centers vote for a height correction with a finite Gaussian kernel. Sparse support fades the correction toward zero. A slope limiter reduces steep changes between neighboring cells. Each camera then samples the same corrected surface. The values in `weight.png` indicate how strongly the correction contributes, without assigning a probability of correctness.
 
-预先留出的 2,933 条完整轨迹共得到 12,700 次预测。每次遮住一个目标像点，让其余射线与待测表面求交，对水平坐标求均值，再投回目标图。各方案都完成了全部预测。统计衡量选图前的跨视角一致性，单位为原图像素。长轨迹占的权重更大。
+The adaptive pass also favors views with similar projected footprints on long raised objects. During fine seam selection, the boundary cost combines 65% color disagreement at the cut with 35% smoothed disagreement at adjacent cells. To separate the effect of geometry from the effect of seam placement, see [fixed-seam checks](validation.md).
 
-| 表面选择 | 中位数 | P95 | 低于 3 像素 | 超过 20 像素 |
-|---|---:|---:|---:|---:|
-| 平滑地形 | 2.60 | 58.79 | 54.71% | 1,157 |
-| 仅公共限制 | 1.56 | 58.73 | 66.67% | 1,078 |
-| 加稳定性 | 1.55 | 58.79 | 66.53% | 1,094 |
-| 加预测一致性，本次成图 | 1.55 | 58.72 | 67.03% | 1,096 |
-| 两项联合 | 1.57 | 58.79 | 66.28% | 1,098 |
-
-为什么采用预测一致性？用其余视角估计的三维位置给留出预测分组，在只加公共限制时权重至少 0.5、加一致性后低于 0.5 的 1,840 次里，相比原地形，恶化超过 3 像素的次数从 87 降到 1，改善超过 3 像素的次数也从 142 降到 19。这个选择偏保守，若只追求减少超过 20 像素的总次数，公共限制一项表现更好。
-
-在成图权重至少 0.5 的 6,233 次预测中，中位数从 2.01 降至 1.01，P95 从 8.90 降至 3.74。全体 12,700 次的 P95 几乎没变。左、右农田中位数分别从 2.50、1.55 降到 1.32、0.94，横向道路从 3.80 降至 3.33。长楼附近仍为 98.07，相对高处仍为 203.01。建筑外观改善来自选图。所有参数和策略都在同一航次上比较过，尚无跨航次验证。
-
-## 接缝对照
-
-细选时分别采样每条候选边的中点和两侧格点，边代价采用 65% 中点色差与 35% 邻域平滑色差，保留原有常数项。沿实际接缝用半尺寸原片计算混合前三通道平均绝对差。另在法线两侧各偏移约 1.67 输出像素复查，避免只看代价函数直接用过的中点。
-
-| 配置 | 中点采样数 | 中位数 | P95 | 超过 30 | 两侧 P95 |
-|---|---:|---:|---:|---:|---:|
-| 原地形和原接缝 | 37,600 | 8.00 | 49.67 | 13.40% | 50.00 |
-| 更换表面，固定原接缝 | 37,600 | 8.33 | 50.33 | 14.20% | 未测 |
-| 原地形和原粗标签，仅换细选 | 38,568 | 6.00 | 38.67 | 8.02% | 44.67 |
-| 自适应表面、建筑保护和新细选 | 39,209 | 6.33 | 37.33 | 7.69% | 44.33 |
-
-全图接缝色差的下降主要来自细选。新接缝总网格长度增加约 4.3%。长楼附近的接缝色差中位数从 5.00 升至 5.33，P95 从 40.40 降到 38.33。色差小的接缝仍可能切断重复窗格，需结合放大图判断。
-
-## 用已有缓存复跑
-
-在仓库根目录用 PowerShell 执行。原地形版目录需保留三份求解缓存、原片路径和原版 mosaic。重新选缝和成图本次耗时 58.50 秒，不含前期求解、对照统计。省略 --adaptive 仍走原流程。
-
-~~~powershell
-$py = 'python'
-$env:PYTHONPATH = 'src'
-$env:OPENBLAS_NUM_THREADS = '1'
-$env:MKL_NUM_THREADS = '1'
-$run = 'outputs/terrain'
-$new = 'outputs/adaptive'
-& $py -m stereo_uav.relief.mosaic $run "$new/mosaic" --adaptive consistent
-& $py -m stereo_uav.relief.audit $run "$new/mosaic" --regions docs/xinping_regions.json
-& $py tools/check_projection.py $run "$new/mosaic" --regions docs/xinping_regions.json
-& $py -m pytest -q
-~~~
-
-换航次请省略新平特有的 --regions。对照脚本会复算四种表面，核对成图所用表面，并要求两版画布原点、尺寸和网格间距相同。
+A single height per horizontal location can still miss a facade. [The next pass](layered_projection.md) tests different depths along individual views. Its `--joint` switch controls a separate [spline optimizer](joint_projection.md).

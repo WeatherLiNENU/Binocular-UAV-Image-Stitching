@@ -1,22 +1,18 @@
 # Research provenance and references
 
-This document identifies the research basis of the implementations without claiming
-that repository-specific engineering choices were proposed by the cited authors.
+This page covers the [visual graph and similarity backbone](algorithms.md#original-stereo-algorithms). The [terrain](relief.md), [adaptive plane](adaptive_projection.md), [multi-depth](layered_projection.md) and [joint spline](joint_projection.md) sections describe separate implementations. The citations below apply to the original stereo methods.
 
 ## Which paper is the primary source?
 
 The primary source is **Wang, Fu, and Xu (2025)** [1]. Both implementations retain
-its central two-stage pattern: similarity-constrained registration provides the
-initialization for projective refinement. The incremental visual-graph method applies
+the two-stage approach in which similarity-constrained registration initializes projective refinement. The incremental visual-graph method applies
 that model to each complete connected component and additionally retains the paper's
 normalized projective correspondence term, rigid matrix regularizer, translation
 scale `sigma_tr = 5000`, default rigid weight `omega = 800`, spatially distributed
 correspondence sampling, and sequential Graph-Cut composition. The backbone method
 instead applies the two stages within bounded local windows.
 
-Accordingly, the repository should be described as an **adaptation and extension of
-Wang et al.**, not as an independent reproduction and not as an implementation of a
-generic `Sim(2)` paper.
+Both stereo methods adapt and extend the registration framework of Wang et al.
 
 ## What is the `Sim(2)` reference?
 
@@ -28,9 +24,9 @@ S_i = [[ a_i,  b_i, c_i],
        [   0,    0,   1]].
 ```
 
-It contains translation, rotation, and one uniform scale: four degrees of freedom.
+It contains translation, rotation, and one uniform scale for a total of four degrees of freedom.
 It is therefore a planar similarity transformation, commonly denoted `Sim(2)`. The
-code optimizes the four matrix coefficients directly; it does not use a Lie-algebra
+code optimizes the four matrix coefficients directly. It does not use a Lie-algebra
 solver or cite a separate `Sim(2)` estimation algorithm.
 
 For this repository, **MegaStitch** [2] is the appropriate direct citation for the
@@ -42,28 +38,23 @@ solution to initialize a later homography optimization.
 
 Chen and Chuang's **Natural Image Stitching with the Global Similarity Prior** [3]
 is useful related work because it formalizes similarity preservation as a global
-image-stitching prior. It should not be presented as the direct source of this code:
-their method optimizes a mesh warp and selects desired per-image scales and rotations,
-whereas this repository estimates one global matrix per image (plus local correction
-matrices in the backbone method). None of their mesh objective, focal-length/3D
-rotation estimation, or scale/rotation-selection procedure is implemented here.
+image-stitching prior. Their method optimizes a mesh warp and selects desired per-image scales and rotations. The stereo methods here estimate a global matrix per image and, in the backbone method, local correction matrices. They do not implement the mesh objective or parameter selection procedure of Chen and Chuang.
 
 ## Feature-level attribution
 
 | Repository element | Relationship to prior work | Citation |
 |---|---|---|
 | Similarity-constrained first stage followed by projective refinement | Core two-stage basis retained and adapted | Wang et al. [1] |
-| Four-parameter shared-variable similarity matrix | Used by Wang et al.; direct formulation lineage is MegaStitch | Wang et al. [1]; Zarei et al. [2] |
+| Four-parameter shared-variable similarity matrix | Used by Wang et al. The direct formulation lineage is MegaStitch | Wang et al. [1], Zarei et al. [2] |
 | Spatially distributed optimization matches, projective rigid regularizer, `sigma_tr = 5000`, and `omega = 800` | Retained by the incremental visual-graph method | Wang et al. [1] |
-| Sequential Graph-Cut composition | Same high-level blending strategy; implemented here with OpenCV rather than claimed as source-equivalent code | Wang et al. [1] |
-| Global similarity as a distortion-control idea in image stitching | Related conceptual background only; its mesh method is not implemented | Chen and Chuang [3] |
+| Sequential Graph-Cut composition | High-level blending strategy implemented with OpenCV | Wang et al. [1] |
+| Global similarity as a distortion-control idea in image stitching | Related conceptual background | Chen and Chuang [3] |
 | Stereo-pair synchronization, descriptor retrieval, tree/strong/loop topology, and component-wise visual-graph solution | Repository-specific modifications | This repository |
 | Four-image blocks and ordinary-versus-stereo typed residuals | Repository-specific modifications | This repository |
-| Stereo normal-displacement, relative-rotation, and relative-scale penalties | Repository-specific modifications; image-plane prior rather than calibrated stereo geometry | This repository |
+| Stereo normal-displacement, relative-rotation, and relative-scale penalties | Image-plane prior specific to this implementation | This repository |
 | `G_i = S_i @ C_i`, correction safety barriers, and persistent two-block fixed-lag refinement | Repository-specific modifications | This repository |
 
-“Repository-specific” states provenance only. It is not, by itself, a novelty claim;
-novelty requires a separate prior-art review and controlled experimental evidence.
+“Repository-specific” states provenance only. It is not, by itself, a novelty claim. Assessing novelty requires a separate prior-art review and controlled experimental evidence.
 
 ## Suggested description for papers or reports
 
@@ -75,14 +66,14 @@ novelty requires a separate prior-art review and controlled experimental evidenc
 > fixed-lag constraints, depending on the implementation. These additions are
 > image-plane constraints and do not constitute calibrated stereo reconstruction.
 
-For the **incremental visual-graph** implementation, append:
+For the **incremental visual graph**, describe how the implementation selects edges.
 
 > Candidate relations are built incrementally from sequential and retrieved visual
 > evidence, while all verified image edges, including same-time left/right edges,
 > retain ordinary two-dimensional correspondence residuals. The completed graph is
 > optimized component-wise using the Wang-derived similarity-to-projective objective.
 
-For the **rigid-stereo similarity-backbone** implementation, append:
+For the **rigid-stereo similarity backbone**, describe the typed residuals and the local window.
 
 > Consecutive synchronized pairs form four-image blocks. Ordinary edges retain full
 > two-dimensional correspondence residuals, whereas stereo edges penalize normal

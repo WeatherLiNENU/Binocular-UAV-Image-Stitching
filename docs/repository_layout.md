@@ -1,81 +1,33 @@
-# Repository layout and migration
+# Source guide
 
-```text
-.
-├── README.md
-├── pyproject.toml
-├── requirements.txt
-├── uav_stereo_incremental_visual_graph_global_registration.py
-├── UAV_Binocular_Camera_block_incremental_rigid_stereo_similarity_backbone_core.py
-├── src/stereo_uav/
-│   ├── relief/
-│   │   ├── tracks.py, bundle.py, surface.py, terrain.py
-│   │   ├── adaptive.py, layers.py, layer_warp.py, layered.py, layer_check.py
-│   │   └── seams.py, mosaic.py, evaluate.py, audit.py, __main__.py
-│   ├── quality/
-│   │   ├── matching.py, solve.py, mesh.py, render.py
-│   │   └── cli.py, replay.py, rerender.py, __main__.py
-│   ├── visual_graph/
-│   │   ├── models.py, geometry.py, features.py, retrieval.py, graph.py
-│   │   ├── optimization.py, metrics.py, rendering.py, reporting.py
-│   │   └── pipeline.py, cli.py, selftest.py
-│   └── backbone/
-│       ├── config.py, models.py, io.py, matching.py, geometry.py
-│       ├── initialization.py, similarity.py, projective.py, persistent.py
-│       └── rendering.py, reporting.py, pipeline.py, cli.py
-├── tests/
-├── tools/
-│   └── check_projection.py
-├── docs/
-└── results/
-    ├── xinping/
-    ├── validation/
-    └── visual_graph/
-        ├── data/
-        ├── mosaics/
-        ├── visual_checks/
-        └── implementation_report.md
-```
+[Overview and commands](../README.md) · [Registration models](algorithms.md) · [Validation](validation.md)
 
-The root scripts are compatibility entry points and re-export the corresponding
-package APIs. Import new code from `stereo_uav.relief`, `stereo_uav.quality`, `stereo_uav.visual_graph` or
-`stereo_uav.backbone`. The implementations remain separate: their edge semantics,
-state representations, objectives, and matching policies are not interchangeable.
-The published project/distribution name is `binocular-uav-image-stitching`; the
-existing `stereo_uav` Python import package and CLI names remain compatibility APIs.
+The distribution name is `binocular-uav-image-stitching`. Import it as `stereo_uav`. Install in editable mode with `python -m pip install -e ".[seams,test]"` from the repository root.
 
-The complete former `uav_stitching/` project, including its code, configuration,
-documentation, and generated results, is removed from the repository. The quality
-pipeline supports monocular and synchronized stereo inputs. Raw data, local experiments, editor settings, and unrelated
-files are excluded by the root allowlist in `.gitignore`.
+## Follow a terrain mosaic through the code
 
-The archived visual-graph experiment moved from its original output directory to
-`results/visual_graph/`. Numerical artifacts and images retain their original contents.
-Machine-specific paths inside published CSV/JSON provenance files are sanitized to
-portable paths under `data/`, `input/`, or `mosaics/`; this sanitization is not a newly
-executed experiment. Saved-graph replay checks input paths, sizes, timestamps, and
-algorithm configuration, so archived provenance from a different checkout should not
-be used as a replay cache. Run a new experiment in a new output directory instead.
+| Stage | Implementation | Main output |
+|---|---|---|
+| Orchestration | [relief entry point](../src/stereo_uav/relief/__main__.py) | Run directory and timings |
+| Feature matching and tracks | [matching.py](../src/stereo_uav/quality/matching.py), [tracks.py](../src/stereo_uav/relief/tracks.py) | `tracks.npz` |
+| Shared-camera bundle adjustment | [bundle.py](../src/stereo_uav/relief/bundle.py) | `bundle.npz` |
+| Plane sweep and terrain regularization | [surface.py](../src/stereo_uav/relief/surface.py), [terrain.py](../src/stereo_uav/relief/terrain.py) | `surface.npz` and diagnostic images |
+| Local plane selection | [adaptive.py](../src/stereo_uav/relief/adaptive.py) | `mosaic/projection.npz` for adaptive runs |
+| Depth at elevated seams | [layers.py](../src/stereo_uav/relief/layers.py), [layer_warp.py](../src/stereo_uav/relief/layer_warp.py) | Per-view depth evidence and candidate decisions |
+| Joint warp | [structure.py](../src/stereo_uav/relief/structure.py), [layered.py](../src/stereo_uav/relief/layered.py) | Sampling offsets and updated labels |
+| Label selection and final sampling | [seams.py](../src/stereo_uav/relief/seams.py), [mosaic.py](../src/stereo_uav/relief/mosaic.py) | Mosaic, preview, coverage mask and render metadata |
+| Measurement | [evaluate.py](../src/stereo_uav/relief/evaluate.py), [audit.py](../src/stereo_uav/relief/audit.py), [layer_check.py](../src/stereo_uav/relief/layer_check.py) | Prediction, placement and seam errors |
 
-For new work, use `data/left/` and `data/right/` for local inputs and `outputs/` for
-generated artifacts. These directories are ignored. Publish only reviewed,
-documented results under `results/`. Both CLIs use these portable relative paths as
-defaults; explicit `--left`, `--right`, and `--output` arguments are recommended for
-reproducibility. No source-code default contains a machine-specific drive or username.
+[check_projection.py](../tools/check_projection.py) compares local plane policies. [check_structure.py](../tools/check_structure.py) compares the two seam refinements using common correspondences and line segments.
 
-Backbone configuration lives in `src/stereo_uav/backbone/config.py`; runtime modules
-read that module directly. Assigning a copied constant on the old compatibility
-module is not the supported configuration interface. Use CLI paths or configure
-`stereo_uav.backbone.config` before calling `pipeline.run_stitching()`.
+## Other entry points
 
-Run validation from the repository root:
+- [quality](../src/stereo_uav/quality) fits a centered projective transform and a local displacement mesh. The installed command is `uav-quality`.
+- [visual_graph](../src/stereo_uav/visual_graph) builds a graph from sequential and retrieved matches, then solves each connected component. Use `uav-visual-graph` or the [original script](../uav_stereo_incremental_visual_graph_global_registration.py).
+- [backbone](../src/stereo_uav/backbone) optimizes consecutive stereo blocks. Use `uav-stereo-backbone` or the [original script](../UAV_Binocular_Camera_block_incremental_rigid_stereo_similarity_backbone_core.py). The runtime reads [config.py](../src/stereo_uav/backbone/config.py) directly.
 
-```sh
-python -m pip install -e ".[test]"
-python -m pytest -q
-python uav_stereo_incremental_visual_graph_global_registration.py --self-test --output outputs/selftest
-```
+## Local files
 
-The [Chinese overview](../README.md) and [English guide](../README.en.md) link to the same code and results.
-Historical metrics are kept separate from refactor validation in
-[`validation.md`](validation.md).
+Use `data/` for input photographs and `outputs/` for run directories. The repository ignores both. Use a fresh directory for a new run. The visual graph's `--resume-graph` option checks the saved manifest and configuration before reusing a final graph. Moving or changing source files can invalidate the saved solution.
+
+The public preview is a reduced rendering. No input photographs, scene annotations, camera solutions, feature coordinates or experiment logs are needed to run the [tests](../tests).
